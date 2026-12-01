@@ -1,0 +1,36 @@
+@page "/"
+@inject IMediator Mediator
+@inject IAssetLibrary AssetLibrary
+@inject SampleDataInitializer SampleDataInitializer
+@inject NavigationManager Navigation
+
+<PageTitle>Flyer Studio</PageTitle>
+<section class="studio-home">
+    <p class="eyebrow">CLIENT-SIDE RETAIL DESIGN</p>
+    <h1>Campaigns made ready for print.</h1>
+    <p>Create A4 retail campaigns, reuse product assets by code, and export polished pages without uploading data to a server.</p>
+    <div class="home-actions">
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="GoToCampaigns">Open campaigns</FluentButton>
+        <FluentButton OnClick="GoToAssets">Product image library</FluentButton>
+    </div>
+</section>
+<section class="home-cards">
+    <article class="panel"><p class="eyebrow">CAMPAIGNS</p><h2>@campaignCount</h2><p>Saved locally in this browser</p></article>
+    <article class="panel"><p class="eyebrow">PRODUCT ASSETS</p><h2>@assetCount</h2><p>Deduplicated by product code</p></article>
+    <article class="panel"><p class="eyebrow">A4 TEMPLATES</p><h2>4</h2><p>Print, PNG and JPG exports</p></article>
+</section>
+
+@code {
+    private int campaignCount;
+    private int assetCount;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SampleDataInitializer.InitializeAsync();
+        campaignCount = (await Mediator.Send(new ListCampaignsQuery())).Count;
+        assetCount = (await AssetLibrary.ListAsync()).Count;
+    }
+
+    private void GoToCampaigns() => Navigation.NavigateTo("campaigns");
+    private void GoToAssets() => Navigation.NavigateTo("assets");
+}

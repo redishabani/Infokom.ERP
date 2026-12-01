@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/Apps/" />
+  <Folder Name="/Apps/Web/">
+    <Project Path="Inforkom.ERP.Retail.Flyer.Apps.Web.BrowserApp/Inforkom.ERP.Retail.Flyer.Apps.Web.BrowserApp.csproj" Id="a6b2cc3e-f04a-486a-8e76-0fbab7ef541d" />
+  </Folder>
+  <Project Path="Inforkom.ERP.Retail.Application/Inforkom.ERP.Retail.Flyer.Application.csproj" Id="82929de7-b74c-4b89-ac36-d6d2583aff3f" />
+  <Project Path="Inforkom.ERP.Retail.Flyer.Domain/Inforkom.ERP.Retail.Flyer.Domain.csproj" Id="00d62a04-a15a-4b8c-a78f-2b8280e5b11c" />
+  <Project Path="Inforkom.ERP.Retail.Flyer.Infrastructure/Inforkom.ERP.Retail.Flyer.Infrastructure.csproj" Id="e8ca8483-f35e-4444-8833-bc2782170465" />
+</Solution>

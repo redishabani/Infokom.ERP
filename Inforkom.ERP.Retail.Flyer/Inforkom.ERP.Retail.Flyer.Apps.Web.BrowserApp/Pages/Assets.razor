@@ -1,0 +1,304 @@
+@page "/assets"
+@inject IAssetLibrary AssetLibrary
+@inject AssetArchiveService Archives
+@inject SampleDataInitializer SampleDataInitializer
+@inject IJSRuntime JS
+@inject ILogger<Assets> Logger
+
+<PageTitle>Product assets | Flyer Studio</PageTitle>
+<div class="workspace-heading">
+    <div><p class="eyebrow">LIBRARY</p><h1>Product assets</h1><p>One image per normalized product code, reused across every campaign.</p></div>
+    <span class="stat-pill">@filteredAssets.Count images stored locally</span>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(message))
+{
+    <div class="notice">@message</div>
+}
+<section class="panel asset-toolbar">
+    <FluentTextInput Label="Filter by product code" @bind-Value="search" />
+    <div class="actions">
+        <FluentButton OnClick="BackupAsync">Download ZIP backup</FluentButton>
+        <FluentButton OnClick="OpenRestoreDialog">Restore ZIP backup</FluentButton>
+    </div>
+</section>
+<section class="panel upload-panel">
+    <div><h2>Bulk image upload</h2><p>Choose image filenames matching product codes, such as <code>10045.png</code>.</p></div>
+    <FluentButton Appearance="ButtonAppearance.Primary" OnClick="OpenUploadDialog">Add product images</FluentButton>
+</section>
+<section class="asset-grid">
+    @foreach (var asset in filteredAssets)
+    {
+        <article class="asset-card">
+            <img src="@asset.ImageDataUrl" alt="Product @asset.ProductCode" />
+            <div class="asset-details"><strong>@asset.ProductCode</strong><span>@asset.FileName</span></div>
+            <div class="asset-actions">
+                <FluentButton OnClick="() => OpenReplaceDialog(asset.ProductCode)">Replace</FluentButton>
+                <FluentButton OnClick="() => RequestDelete(asset.ProductCode)">Delete</FluentButton>
+            </div>
+        </article>
+    }
+    @if (filteredAssets.Count == 0)
+    {
+        <div class="empty-state">No product images match this filter. Add images above or upload them from a campaign offer.</div>
+    }
+</section>
+
+<FluentDialog @bind-Hidden="assetDialogHidden" Modal="true" TrapFocus="true" PreventScroll="true">
+    <div class="dialog-header">@(replaceCode is null ? "Add product images" : $"Replace image for {replaceCode}")</div>
+    <FluentDialogBody>
+        @if (!string.IsNullOrWhiteSpace(message)) { <p class="notice" role="alert">@message</p> }
+        @if (replaceCode is null)
+        {
+            <p>Choose image files with filenames matching product codes, such as <code>10045.png</code>.</p>
+            <InputFile OnChange="UploadManyAsync" multiple accept="image/*" />
+        }
+        else
+        {
+            <p>The selected image will replace the one stored for product code <strong>@replaceCode</strong>.</p>
+            <InputFile OnChange="ReplaceSelectedAsync" accept="image/*" />
+        }
+    </FluentDialogBody>
+    <div class="dialog-footer">
+        <FluentButton OnClick="CloseAssetDialog">Cancel</FluentButton>
+    </div>
+</FluentDialog>
+
+<FluentDialog @bind-Hidden="deleteDialogHidden" Modal="true" TrapFocus="true" PreventScroll="true">
+    <div class="dialog-header">Delete product image</div>
+    <FluentDialogBody>
+        @if (!string.IsNullOrWhiteSpace(message)) { <p class="notice" role="alert">@message</p> }
+        <p>Delete the stored image for product code <strong>@pendingDeleteCode</strong>? Campaigns using this code will show the missing-image placeholder.</p>
+    </FluentDialogBody>
+    <div class="dialog-footer">
+        <FluentButton OnClick="() => deleteDialogHidden = true">Cancel</FluentButton>
+        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="DeleteSelectedAsync">Delete image</FluentButton>
+    </div>
+</FluentDialog>
+
+<FluentDialog @bind-Hidden="restoreDialogHidden" Modal="true" TrapFocus="true" PreventScroll="true">
+    <div class="dialog-header">Restore product image backup</div>
+    <FluentDialogBody>
+        @if (!string.IsNullOrWhiteSpace(message)) { <p class="notice" role="alert">@message</p> }
+        <p>Choose a ZIP backup. Images with matching product codes will be replaced.</p>
+        <InputFile OnChange="RestoreAsync" accept=".zip,application/zip" />
+    </FluentDialogBody>
+    <div class="dialog-footer">
+        <FluentButton OnClick="() => restoreDialogHidden = true">Cancel</FluentButton>
+    </div>
+</FluentDialog>
+
+@code {
+    private List<ProductAsset> assets = [];
+    private string search = string.Empty;
+    private string message = string.Empty;
+    private string? replaceCode;
+    private string? pendingDeleteCode;
+    private bool assetDialogHidden = true;
+    private bool deleteDialogHidden = true;
+    private bool restoreDialogHidden = true;
+    private List<ProductAsset> filteredAssets => assets
+        .Where(asset => asset.ProductCode.Contains(BrowserAssetLibrary.NormalizeCode(search), StringComparison.OrdinalIgnoreCase))
+        .OrderBy(asset => asset.ProductCode, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await SampleDataInitializer.InitializeAsync();
+            assets = (await AssetLibrary.ListAsync()).ToList();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not initialize the product image library.");
+            message = $"Could not load the product image library. {exception.Message}";
+        }
+    }
+
+    private void OpenUploadDialog()
+    {
+        message = string.Empty;
+        replaceCode = null;
+        assetDialogHidden = false;
+    }
+
+    private void OpenReplaceDialog(string productCode)
+    {
+        message = string.Empty;
+        replaceCode = productCode;
+        assetDialogHidden = false;
+    }
+
+    private void CloseAssetDialog()
+    {
+        assetDialogHidden = true;
+        replaceCode = null;
+    }
+
+    private void RequestDelete(string productCode)
+    {
+        message = string.Empty;
+        pendingDeleteCode = productCode;
+        deleteDialogHidden = false;
+    }
+
+    private void OpenRestoreDialog()
+    {
+        message = string.Empty;
+        restoreDialogHidden = false;
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        if (pendingDeleteCode is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var deletedCode = pendingDeleteCode;
+            await AssetLibrary.DeleteAsync(deletedCode);
+            assets.RemoveAll(asset => asset.ProductCode.Equals(deletedCode, StringComparison.OrdinalIgnoreCase));
+            pendingDeleteCode = null;
+            deleteDialogHidden = true;
+            await RefreshAfterMutationAsync($"Image for {deletedCode} deleted.");
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not delete the image for product code {ProductCode}.", pendingDeleteCode);
+            message = $"Could not delete the product image. {exception.Message}";
+        }
+    }
+
+    private async Task UploadManyAsync(InputFileChangeEventArgs args)
+    {
+        var saved = 0;
+        var skipped = 0;
+        try
+        {
+            foreach (var file in args.GetMultipleFiles(500))
+            {
+                var code = BrowserAssetLibrary.NormalizeCode(Path.GetFileNameWithoutExtension(file.Name));
+                if (code.Length == 0 || !file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var asset = await SaveFileAsync(code, file);
+                UpsertAsset(asset);
+                saved++;
+            }
+
+            assetDialogHidden = true;
+            await RefreshAfterMutationAsync($"Saved {saved} image(s). Skipped {skipped} file(s) without a product-code filename or valid image type.");
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Bulk product image upload failed after saving {SavedCount} image(s).", saved);
+            message = $"Upload stopped after saving {saved} image(s). {exception.Message}";
+        }
+    }
+
+    private async Task ReplaceSelectedAsync(InputFileChangeEventArgs args)
+    {
+        if (replaceCode is null)
+        {
+            return;
+        }
+
+        var file = args.File;
+        if (!file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            message = "Choose a valid image file.";
+            return;
+        }
+
+        try
+        {
+            var asset = await SaveFileAsync(replaceCode, file);
+            UpsertAsset(asset);
+            CloseAssetDialog();
+            await RefreshAfterMutationAsync($"Image for {replaceCode} saved.");
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not replace the image for product code {ProductCode}.", replaceCode);
+            message = $"Could not replace the product image. {exception.Message}";
+        }
+    }
+
+    private async Task<ProductAsset> SaveFileAsync(string code, IBrowserFile file)
+    {
+        await using var stream = file.OpenReadStream(20 * 1024 * 1024);
+        await using var memory = new MemoryStream();
+        await stream.CopyToAsync(memory);
+        var asset = new ProductAsset(code, file.Name, file.ContentType,
+            $"data:{file.ContentType};base64,{Convert.ToBase64String(memory.ToArray())}", DateTimeOffset.UtcNow);
+        await AssetLibrary.SaveAsync(asset);
+        return asset;
+    }
+
+    private async Task BackupAsync()
+    {
+        try
+        {
+            var zip = await Archives.CreateAsync(assets);
+            await BrowserInterop.InvokeVoidAsync(JS, "flyerFiles.download", "campaign-product-assets.zip", "application/zip", Convert.ToBase64String(zip));
+            message = "Product image backup downloaded.";
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Could not create or download the product image backup.");
+            message = $"Could not download the backup. {exception.Message}";
+        }
+    }
+
+    private async Task RestoreAsync(InputFileChangeEventArgs args)
+    {
+        var restoredCount = 0;
+        try
+        {
+            await using var stream = args.File.OpenReadStream(100 * 1024 * 1024);
+            var restored = await Archives.ReadAsync(stream);
+            foreach (var asset in restored)
+            {
+                await AssetLibrary.SaveAsync(asset);
+                UpsertAsset(asset);
+                restoredCount++;
+            }
+
+            restoreDialogHidden = true;
+            await RefreshAfterMutationAsync($"Restored {restoredCount} product image(s). Matching product codes were replaced.");
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Product image restore failed after restoring {RestoredCount} image(s).", restoredCount);
+            message = $"Restore stopped after restoring {restoredCount} image(s). {exception.Message}";
+        }
+    }
+
+    private async Task RefreshAsync() => assets = (await AssetLibrary.ListAsync()).ToList();
+
+    private void UpsertAsset(ProductAsset asset)
+    {
+        assets.RemoveAll(existing => existing.ProductCode.Equals(asset.ProductCode, StringComparison.OrdinalIgnoreCase));
+        assets.Add(asset);
+    }
+
+    private async Task RefreshAfterMutationAsync(string successMessage)
+    {
+        try
+        {
+            await RefreshAsync();
+            message = successMessage;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "The asset change completed, but the product image list could not be refreshed.");
+            message = $"{successMessage} The library view could not be refreshed. {exception.Message}";
+        }
+    }
+}
