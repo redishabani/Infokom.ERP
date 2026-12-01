@@ -1,0 +1,27 @@
+<article class="campaign-page @TemplateClass">
+    <header class="flyer-header">
+	   <div class="flyer-campaign-heading"><p class="eyebrow">@Campaign.Subtitle</p><h1>@Campaign.Title</h1><span>@Campaign.ValidFrom.ToString("MMM d") – @Campaign.ValidTo.ToString("MMM d, yyyy")</span></div>
+	   <strong class="flyer-page-title">@Page.PageTitle</strong>
+    </header>
+    @foreach (var section in Page.Offers.GroupBy(offer => string.IsNullOrWhiteSpace(offer.Section) ? "Offers" : offer.Section))
+    {
+	   <section class="flyer-section">
+		  <h2>@section.Key</h2>
+		  <div class="offer-grid">
+			 @foreach (var offer in section)
+			 {
+			 <CampaignItemCell Offer="offer" CatalogItem="CatalogItems.GetValueOrDefault(offer.Code)" ImageDataUrl="@ImageByCode.GetValueOrDefault(offer.Code)" />
+			 }
+		  </div>
+	   </section>
+    }
+    <footer>@Campaign.StoreFooter <span>Page @Page.Number</span></footer>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public Campaign Campaign { get; set; } = new();
+    [Parameter, EditorRequired] public CampaignPage Page { get; set; } = new(1, []);
+    [Parameter] public string TemplateClass { get; set; } = string.Empty;
+    [Parameter] public IReadOnlyDictionary<string, CatalogItem> CatalogItems { get; set; } = new Dictionary<string, CatalogItem>();
+    [Parameter] public IReadOnlyDictionary<string, string> ImageByCode { get; set; } = new Dictionary<string, string>();
+}

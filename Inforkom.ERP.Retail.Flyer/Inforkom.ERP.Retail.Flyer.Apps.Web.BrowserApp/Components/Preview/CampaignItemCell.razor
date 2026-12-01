@@ -1,0 +1,26 @@
+<article class="offer-card @(Offer.IsFeatured ? "featured" : string.Empty)">
+    <div class="offer-copy">
+	   <h3>@(Product?.Name ?? "Unknown product")</h3>
+	   <span>@Product?.Unit</span>
+	   <div class="price-row">
+		  @if (Product is { Price: > 0 }) { <s>@Product.Price.ToString("C")</s> }
+		  <strong>@Offer.OfferPrice.ToString("C")</strong>
+	   </div>
+	   <div class="offer-promo-row">
+		  @if (!string.IsNullOrWhiteSpace(Offer.ShortText)) { <span class="offer-stamp">@Offer.ShortText</span> }
+		  @if (Discount > 0) { <strong class="discount-badge">−@Discount%</strong> }
+	   </div>
+    </div>
+    @if (!string.IsNullOrWhiteSpace(ImageDataUrl)) { <img src="@ImageDataUrl" alt="@(Product?.Name ?? Offer.Code)" /> }
+    else { <div class="image-placeholder">Image<br />@Offer.Code</div> }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public CampaignOffer Offer { get; set; } = new();
+    [Parameter] public CatalogItem? CatalogItem { get; set; }
+    [Parameter] public string? ImageDataUrl { get; set; }
+    private CatalogItemSnapshot? Product => CatalogItem is null ? Offer.Item : new(CatalogItem.Code, CatalogItem.Name, CatalogItem.Unit, CatalogItem.Price);
+    private decimal Discount => Product is { Price: > 0 } product && Offer.OfferPrice < product.Price
+	   ? Math.Round((product.Price - Offer.OfferPrice) / product.Price * 100, MidpointRounding.AwayFromZero)
+	   : 0;
+}

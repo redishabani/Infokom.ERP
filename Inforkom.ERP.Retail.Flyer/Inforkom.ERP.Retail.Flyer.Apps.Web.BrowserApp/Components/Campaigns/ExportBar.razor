@@ -1,0 +1,16 @@
+<section class="preview-toolbar">
+    <div><p class="eyebrow">PRINT PREVIEW</p><h2>@Template</h2><span>@PageCount A4 page(s)</span></div>
+    <div class="actions">
+	   <FluentButton OnClick="OnPrint">Print / Save PDF</FluentButton>
+	   <FluentButton OnClick="OnExportPng">Export PNG</FluentButton>
+	   <FluentButton OnClick="OnExportJpeg">Export JPG</FluentButton>
+    </div>
+</section>
+
+@code {
+    [Parameter] public string Template { get; set; } = string.Empty;
+    [Parameter] public int PageCount { get; set; }
+    [Parameter] public EventCallback OnPrint { get; set; }
+    [Parameter] public EventCallback OnExportPng { get; set; }
+    [Parameter] public EventCallback OnExportJpeg { get; set; }
+}

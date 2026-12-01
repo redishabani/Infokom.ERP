@@ -16,10 +16,22 @@ public sealed record GetCampaignQuery(Guid Id) : IRequest<Campaign?>;
 public sealed record SaveCampaignCommand(Campaign Campaign) : IRequest<Campaign>;
 public sealed record DeleteCampaignCommand(Guid Id) : IRequest;
 public sealed record PaginateCampaignQuery(Campaign Campaign, int ItemsPerPage = 8) : IRequest<IReadOnlyList<CampaignPage>>;
+public sealed record SaveCampaignOfferCommand(Guid CampaignId, CampaignOffer Offer, bool SaveToCatalog = false) : IRequest<Campaign>;
+public sealed record DeleteCampaignOfferCommand(Guid CampaignId, Guid OfferId) : IRequest<Campaign>;
 
 public abstract class ListCampaignsHandler : IRequestHandler<ListCampaignsQuery, IReadOnlyList<Campaign>>
 {
     public abstract Task<IReadOnlyList<Campaign>> Handle(ListCampaignsQuery request, CancellationToken cancellationToken);
+}
+
+public abstract class SaveCampaignOfferHandler : IRequestHandler<SaveCampaignOfferCommand, Campaign>
+{
+    public abstract Task<Campaign> Handle(SaveCampaignOfferCommand request, CancellationToken cancellationToken);
+}
+
+public abstract class DeleteCampaignOfferHandler : IRequestHandler<DeleteCampaignOfferCommand, Campaign>
+{
+    public abstract Task<Campaign> Handle(DeleteCampaignOfferCommand request, CancellationToken cancellationToken);
 }
 
 public abstract class GetCampaignHandler : IRequestHandler<GetCampaignQuery, Campaign?>

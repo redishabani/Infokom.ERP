@@ -1,0 +1,125 @@
+@inherits FluentDialogInstance
+
+<FluentDialogBody>
+    @if (!string.IsNullOrWhiteSpace(error)) { <p class="notice" role="alert">@error</p> }
+    <p>Columns: Code, Name, Unit, BasePrice, OfferPrice, Section, PageTitle, ShortText.</p>
+    <label class="file-action">Choose CSV / TSV file<InputFile OnChange="ReadFileAsync" accept=".csv,text/csv,.tsv,text/tab-separated-values" /></label>
+    <FluentTextArea Label="Paste rows from Excel or CSV" Rows="8" @bind-Value="rows" />
+    <FluentCheckbox @bind-Value="saveUnknownToCatalog" Label="Save imported items not in Catalog" />
+    <div class="dialog-footer">
+	   <FluentButton OnClick="CancelAsync">Cancel</FluentButton>
+	   <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ImportAsync">Import offers</FluentButton>
+    </div>
+</FluentDialogBody>
+
+@code {
+    private Func<IReadOnlyList<CampaignOffer>, bool, Task>? importAsync;
+    private string rows = string.Empty;
+    private string error = string.Empty;
+    private bool saveUnknownToCatalog;
+
+    protected override void OnInitializeDialog(DialogOptionsHeader header, DialogOptionsFooter footer)
+    {
+	   importAsync = ((ImportDialogData)DialogInstance.Options.Data!).ImportAsync;
+	   header.Title = "Import offers";
+    }
+
+    private Task ImportAsync() => OnActionClickedAsync(true);
+    private Task CancelAsync() => OnActionClickedAsync(false);
+
+    protected override async Task OnActionClickedAsync(bool primaryAction)
+    {
+	   if (!primaryAction) { await DialogInstance.CancelAsync(); return; }
+	   try
+	   {
+		  var offers = ParseRows(rows);
+		  if (offers.Count == 0) { error = "No valid product rows were found."; return; }
+		  await importAsync!(offers, saveUnknownToCatalog);
+		  await DialogInstance.CloseAsync(true);
+	   }
+	   catch (Exception exception) { error = $"Could not import the offers. {exception.Message}"; }
+    }
+
+    private async Task ReadFileAsync(InputFileChangeEventArgs args)
+    {
+	   try
+	   {
+		  await using var stream = args.File.OpenReadStream(5 * 1024 * 1024);
+		  using var reader = new StreamReader(stream);
+		  rows = await reader.ReadToEndAsync();
+		  error = string.Empty;
+	   }
+	   catch (Exception exception) { error = $"Could not read the file. {exception.Message}"; }
+    }
+
+    private static List<CampaignOffer> ParseRows(string data)
+    {
+	   var lines = data.Split(["\r\n", "\n", "\r"], StringSplitOptions.RemoveEmptyEntries);
+	   if (lines.Length == 0) return [];
+	   var delimiter = lines[0].Contains('\t') ? '\t' : ',';
+	   var parsed = lines.Select(line => SplitDelimited(line, delimiter)).ToList();
+	   var headers = parsed[0].Select((value, index) => (Name: NormalizeHeader(value), index))
+		  .ToDictionary(item => item.Name, item => item.index, StringComparer.OrdinalIgnoreCase);
+	   var hasHeaders = headers.ContainsKey("code") && headers.ContainsKey("name");
+	   var start = hasHeaders ? 1 : 0;
+	   int Column(string name, int fallback) => hasHeaders && headers.TryGetValue(name, out var index) ? index : fallback;
+	   string Value(IReadOnlyList<string> row, int index) => index >= 0 && index < row.Count ? row[index].Trim() : string.Empty;
+	   var offers = new List<CampaignOffer>();
+	   for (var index = start; index < parsed.Count; index++)
+	   {
+		  var row = parsed[index];
+		  var code = NormalizeCode(Value(row, Column("code", 0)));
+		  var name = Value(row, Column("name", 1));
+		  if (code.Length == 0 || name.Length == 0) continue;
+		  decimal.TryParse(Value(row, Column("baseprice", 3)), System.Globalization.NumberStyles.Currency,
+			 System.Globalization.CultureInfo.InvariantCulture, out var basePrice);
+		  decimal.TryParse(Value(row, Column("offerprice", 4)), System.Globalization.NumberStyles.Currency,
+			 System.Globalization.CultureInfo.InvariantCulture, out var offerPrice);
+		  offers.Add(new CampaignOffer
+		  {
+			 Code = code,
+			 Item = new CatalogItemSnapshot(code, name, Value(row, Column("unit", 2)), basePrice),
+			 OfferPrice = offerPrice,
+			 Section = Value(row, Column("section", 5)) is { Length: > 0 } section ? section : "Offers",
+			 PageTitle = Value(row, Column("pagetitle", 6)),
+			 ShortText = Value(row, Column("shorttext", 7)),
+			 Order = offers.Count
+		  });
+	   }
+	   return offers;
+    }
+
+	  private static string NormalizeHeader(string value)
+    {
+		 var header = new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+	   return header switch
+	   {
+		  "volume" or "unitvolume" => "unit",
+		  "old" or "price" or "base" => "baseprice",
+		  "category" => "section",
+		  "title" => "pagetitle",
+		  "label" => "shorttext",
+		  _ => header
+	   };
+    }
+
+    private static List<string> SplitDelimited(string line, char delimiter)
+    {
+	   var fields = new List<string>();
+	   var field = new System.Text.StringBuilder();
+	   var quoted = false;
+	   for (var index = 0; index < line.Length; index++)
+	   {
+		  var character = line[index];
+		  if (character == '"' && quoted && index + 1 < line.Length && line[index + 1] == '"') { field.Append('"'); index++; }
+		  else if (character == '"') quoted = !quoted;
+		  else if (character == delimiter && !quoted) { fields.Add(field.ToString()); field.Clear(); }
+		  else field.Append(character);
+	   }
+	   if (quoted) throw new FormatException("A quoted field is not closed.");
+	   fields.Add(field.ToString());
+	   return fields;
+    }
+
+    private static string NormalizeCode(string code) => new(code.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+}

@@ -1,0 +1,40 @@
+@inherits FluentDialogInstance
+
+<FluentDialogBody>
+	   @if (!string.IsNullOrWhiteSpace(error)) { <p class="notice" role="alert">@error</p> }
+    <p>@(replaceCode is null ? "Choose files named with product codes, such as 10045.png." : $"Choose a replacement image for {replaceCode}.")</p>
+    <InputFile OnChange="UploadAsync" multiple="@(replaceCode is null)" accept="image/*" />
+    <div class="dialog-footer"><FluentButton OnClick="CancelAsync">Close</FluentButton></div>
+</FluentDialogBody>
+
+@code {
+    private string? replaceCode;
+	  private Func<string?, IReadOnlyList<IBrowserFile>, Task>? uploadAsync;
+    private string error = string.Empty;
+
+    protected override void OnInitializeDialog(DialogOptionsHeader header, DialogOptionsFooter footer)
+    {
+	   var data = (AssetUploadDialogData)DialogInstance.Options.Data!;
+	   replaceCode = data.ReplaceCode;
+	   uploadAsync = data.UploadAsync;
+	   header.Title = replaceCode is null ? "Add product images" : $"Replace image for {replaceCode}";
+    }
+
+    private Task CancelAsync() => OnActionClickedAsync(false);
+
+    protected override async Task OnActionClickedAsync(bool primaryAction)
+    {
+	   await DialogInstance.CancelAsync();
+    }
+
+    private async Task UploadAsync(InputFileChangeEventArgs args)
+    {
+		 var files = replaceCode is null ? args.GetMultipleFiles(500) : new[] { args.File };
+	   try
+	   {
+		    await uploadAsync!(replaceCode, files.ToArray());
+		  await DialogInstance.CloseAsync(true);
+	   }
+	   catch (Exception exception) { error = exception.Message; }
+    }
+}

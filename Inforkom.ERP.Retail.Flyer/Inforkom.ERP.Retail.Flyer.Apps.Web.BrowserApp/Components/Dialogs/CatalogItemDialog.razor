@@ -1,0 +1,90 @@
+@inherits FluentDialogInstance
+@inject IMediator Mediator
+
+<FluentDialogBody>
+    @if (!string.IsNullOrWhiteSpace(error)) { <p class="notice" role="alert">@error</p> }
+    <div class="form-grid">
+		 @if (isNew)
+	   {
+		  <FluentTextInput Label="Product code / SKU" @bind-Value="item.Code" />
+	   }
+	   else
+	   {
+		  <FluentTextInput Label="Product code / SKU" Value="item.Code" Disabled="true" />
+	   }
+	   <FluentTextInput Label="Product name" @bind-Value="item.Name" />
+	   <FluentTextInput Label="Unit / pack size" @bind-Value="item.Unit" />
+	   <FluentNumberInput TValue="decimal" Label="Base price" @bind-Value="item.Price" />
+    </div>
+    <div class="offer-image-upload">
+	   @if (!string.IsNullOrWhiteSpace(imageDataUrl)) { <img class="offer-thumb" src="@imageDataUrl" alt="Catalog product @item.Code" /> }
+	   <label class="file-action">@(string.IsNullOrWhiteSpace(imageDataUrl) ? "Add product image" : "Replace product image")<InputFile OnChange="SelectImageAsync" accept="image/*" /></label>
+	   @if (!string.IsNullOrWhiteSpace(imageDataUrl))
+	   {
+		  <FluentCheckbox @bind-Value="removeImage" Label="Remove current image" />
+	   }
+    </div>
+    <div class="dialog-footer">
+	   <FluentButton OnClick="CancelAsync">Cancel</FluentButton>
+	   <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveAsync">Save item</FluentButton>
+    </div>
+</FluentDialogBody>
+
+@code {
+    private CatalogItem item = new();
+    private string? imageDataUrl;
+    private ProductImageAsset? pendingImage;
+    private bool removeImage;
+    private string error = string.Empty;
+    private bool isNew;
+
+    protected override void OnInitializeDialog(DialogOptionsHeader header, DialogOptionsFooter footer)
+    {
+	   var data = (CatalogItemDialogData)DialogInstance.Options.Data!;
+	   item = new CatalogItem { Code = data.Item.Code, Name = data.Item.Name, Unit = data.Item.Unit, Price = data.Item.Price };
+		 isNew = string.IsNullOrWhiteSpace(item.Code);
+	   imageDataUrl = data.Image?.ImageDataUrl;
+	   header.Title = string.IsNullOrWhiteSpace(item.Code) ? "New catalog item" : "Edit catalog item";
+    }
+
+    private Task SaveAsync() => OnActionClickedAsync(true);
+    private Task CancelAsync() => OnActionClickedAsync(false);
+
+    protected override async Task OnActionClickedAsync(bool primaryAction)
+    {
+	   if (!primaryAction) { await DialogInstance.CancelAsync(); return; }
+	   item.Code = NormalizeCode(item.Code);
+	   if (item.Code.Length == 0 || string.IsNullOrWhiteSpace(item.Name)) { error = "A product code and name are required."; return; }
+	   try
+	   {
+		  var saved = await Mediator.Send(new SaveCatalogItemCommand(item));
+		  if (pendingImage is not null)
+			 await Mediator.Send(new SaveProductImageCommand(pendingImage with { ProductCode = saved.Code }));
+		  else if (removeImage)
+			 await Mediator.Send(new DeleteProductImageCommand(saved.Code));
+		  await DialogInstance.CloseAsync(saved);
+	   }
+	   catch (Exception exception) { error = $"Could not save the catalog item. {exception.Message}"; }
+    }
+
+    private async Task SelectImageAsync(InputFileChangeEventArgs args)
+    {
+	   var file = args.File;
+	   if (!file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) { error = "Choose a valid image."; return; }
+	   try
+	   {
+		  await using var stream = file.OpenReadStream(20 * 1024 * 1024);
+		  await using var memory = new MemoryStream();
+		  await stream.CopyToAsync(memory);
+		  var code = NormalizeCode(item.Code);
+		  pendingImage = new ProductImageAsset(code, file.Name, file.ContentType,
+			 $"data:{file.ContentType};base64,{Convert.ToBase64String(memory.ToArray())}", DateTimeOffset.UtcNow);
+		  imageDataUrl = pendingImage.ImageDataUrl;
+		  removeImage = false;
+		  error = string.Empty;
+	   }
+	   catch (Exception exception) { error = $"Could not read the selected image. {exception.Message}"; }
+    }
+
+    private static string NormalizeCode(string code) => new(code.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+}

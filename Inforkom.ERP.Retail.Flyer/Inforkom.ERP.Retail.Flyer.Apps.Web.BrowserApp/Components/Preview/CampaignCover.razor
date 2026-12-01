@@ -1,0 +1,20 @@
+<article class="campaign-page @TemplateClass cover-page">
+    @if (!string.IsNullOrWhiteSpace(Campaign.CoverBannerDataUrl)) { <img class="cover-banner" src="@Campaign.CoverBannerDataUrl" alt="Store banner" /> }
+    <p class="cover-kicker">@Campaign.Subtitle</p>
+    <h1>@(string.IsNullOrWhiteSpace(Campaign.CoverHeadline) ? Campaign.Title : Campaign.CoverHeadline)</h1>
+    <p class="cover-dates">@Campaign.ValidFrom.ToString("MMM d") – @Campaign.ValidTo.ToString("MMM d, yyyy")</p>
+    <div class="hero-grid">
+	   @foreach (var offer in Campaign.Offers.Where(offer => offer.IsFeatured).Take(4))
+	   {
+		    <CampaignItemCell Offer="offer" CatalogItem="CatalogItems.GetValueOrDefault(offer.Code)" ImageDataUrl="@ImageByCode.GetValueOrDefault(offer.Code)" />
+	   }
+    </div>
+    <footer>@Campaign.StoreFooter</footer>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public Campaign Campaign { get; set; } = new();
+    [Parameter] public string TemplateClass { get; set; } = string.Empty;
+    [Parameter] public IReadOnlyDictionary<string, CatalogItem> CatalogItems { get; set; } = new Dictionary<string, CatalogItem>();
+    [Parameter] public IReadOnlyDictionary<string, string> ImageByCode { get; set; } = new Dictionary<string, string>();
+}

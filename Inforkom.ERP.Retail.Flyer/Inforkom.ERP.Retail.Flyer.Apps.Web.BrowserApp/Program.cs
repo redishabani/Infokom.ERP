@@ -16,10 +16,8 @@ internal class Program
 
 		builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
 		builder.Services.AddFluentUIComponents();
-		builder.Services.AddScoped<ICampaignStore, BrowserCampaignStore>();
-		builder.Services.AddScoped<IAssetLibrary, BrowserAssetLibrary>();
-		builder.Services.AddScoped<AssetArchiveService>();
-		builder.Services.AddScoped<SampleDataInitializer>();
+		builder.Services.AddScoped<IClientStorage, BrowserClientStorage>();
+		builder.Services.AddScoped<IProductImageStore, BrowserAssetLibrary>();
 		builder.Services.AddInfrastructure();
 
 		await builder.Build().RunAsync();

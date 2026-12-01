@@ -1,0 +1,18 @@
+<aside class="panel campaign-list">
+    <h2>Your campaigns</h2>
+    @foreach (var saved in Campaigns.OrderByDescending(campaign => campaign.ValidFrom))
+    {
+	   <div class="campaign-list-item">
+		  <FluentButton OnClick="() => OnSelect.InvokeAsync(saved.Id)">@saved.Title</FluentButton>
+		  <span>@saved.ValidFrom.ToString("MMM d") – @saved.ValidTo.ToString("MMM d")</span>
+		  <FluentButton OnClick="() => OnDelete.InvokeAsync(saved)">Delete</FluentButton>
+	   </div>
+    }
+    @if (Campaigns.Count == 0) { <p class="muted">No campaigns yet. Create one to get started.</p> }
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Campaign> Campaigns { get; set; } = [];
+    [Parameter] public EventCallback<Guid> OnSelect { get; set; }
+    [Parameter] public EventCallback<Campaign> OnDelete { get; set; }
+}

@@ -1,0 +1,39 @@
+<section class="panel offers-panel">
+    <div class="section-title">
+	   <div><p class="eyebrow">OFFER EDITOR</p><h2>@Offers.Count offers</h2></div>
+	   <FluentButton Appearance="ButtonAppearance.Primary" OnClick="OnAdd">Add offer</FluentButton>
+    </div>
+    @if (Offers.Count == 0) { <p class="muted">Import a list or add an offer to start designing.</p> }
+    @foreach (var offer in Offers.OrderBy(item => item.Order))
+    {
+		 var catalogItem = CatalogItems.GetValueOrDefault(offer.Code);
+	   CatalogItemSnapshot? item = catalogItem is null ? offer.Item : new CatalogItemSnapshot(catalogItem.Code, catalogItem.Name, catalogItem.Unit, catalogItem.Price);
+	   <div class="offer-summary">
+		  <div class="offer-summary-main">
+			 @if (ImageByCode.GetValueOrDefault(offer.Code) is { } image) { <img class="offer-thumb" src="@image" alt="Image for @offer.Code" /> }
+			 <div><strong>@(item?.Name ?? "Unknown product")</strong><span>@offer.Code · @item?.Unit · @offer.Section</span><small>@offer.PageTitle</small></div>
+		  </div>
+		  <div class="offer-summary-price"><s>@(item?.Price.ToString("C") ?? "—")</s><strong>@offer.OfferPrice.ToString("C")</strong><span>@Discount(item?.Price ?? 0, offer.OfferPrice)% off</span></div>
+		  <div class="offer-summary-actions">
+			 <FluentButton OnClick="() => OnMove.InvokeAsync((offer, -1))">Move up</FluentButton>
+			 <FluentButton OnClick="() => OnMove.InvokeAsync((offer, 1))">Move down</FluentButton>
+			 <FluentButton OnClick="() => OnEdit.InvokeAsync(offer)">Edit</FluentButton>
+			 <FluentButton OnClick="() => OnDelete.InvokeAsync(offer)">Delete</FluentButton>
+		  </div>
+	   </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<CampaignOffer> Offers { get; set; } = [];
+    [Parameter] public IReadOnlyDictionary<string, CatalogItem> CatalogItems { get; set; } = new Dictionary<string, CatalogItem>();
+    [Parameter] public IReadOnlyDictionary<string, string> ImageByCode { get; set; } = new Dictionary<string, string>();
+    [Parameter] public EventCallback OnAdd { get; set; }
+    [Parameter] public EventCallback<CampaignOffer> OnEdit { get; set; }
+    [Parameter] public EventCallback<CampaignOffer> OnDelete { get; set; }
+    [Parameter] public EventCallback<(CampaignOffer Offer, int Direction)> OnMove { get; set; }
+
+    private static decimal Discount(decimal basePrice, decimal offerPrice) => basePrice > 0 && offerPrice < basePrice
+	   ? Math.Round((basePrice - offerPrice) / basePrice * 100, MidpointRounding.AwayFromZero)
+	   : 0;
+}
