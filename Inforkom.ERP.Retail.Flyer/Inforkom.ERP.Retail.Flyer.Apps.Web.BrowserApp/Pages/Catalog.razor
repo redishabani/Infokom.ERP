@@ -1,0 +1,102 @@
+@page "/catalog"
+@inject IMediator Mediator
+@inject SampleDataInitializer SampleDataInitializer
+@inject IDialogService DialogService
+@inject ILogger<Catalog> Logger
+
+<PageTitle>Catalog | Flyer Studio</PageTitle>
+<div class="workspace-heading">
+    <div><p class="eyebrow">PRODUCT CATALOG</p><h1>Catalog</h1><p>Manage independent product details and their code-keyed images.</p></div>
+    <FluentButton Appearance="ButtonAppearance.Primary" OnClick="CreateItemAsync">New catalog item</FluentButton>
+</div>
+@if (!string.IsNullOrWhiteSpace(message)) { <div class="notice" role="status">@message</div> }
+<section class="panel asset-toolbar">
+    <FluentTextInput Label="Filter by code or product name" @bind-Value="search" />
+    <span class="stat-pill">@filteredItems.Count catalog item(s)</span>
+</section>
+<section class="asset-grid">
+    @foreach (var item in filteredItems)
+    {
+	   <article class="asset-card">
+		  @if (images.GetValueOrDefault(item.Code) is { } image) { <img src="@image" alt="@item.Name" /> }
+		  else { <div class="catalog-image-placeholder">No image</div> }
+		  <div class="asset-details"><strong>@item.Name</strong><span>@item.Code · @item.Unit</span><strong>@item.Price.ToString("C") base price</strong></div>
+		  <div class="asset-actions">
+			 <FluentButton OnClick="() => EditItemAsync(item)">Edit</FluentButton>
+			 <FluentButton OnClick="() => DeleteItemAsync(item)">Delete</FluentButton>
+		  </div>
+	   </article>
+    }
+    @if (filteredItems.Count == 0) { <div class="empty-state">No Catalog items match this filter. Add an item or select one when creating a campaign offer.</div> }
+</section>
+
+@code {
+    private List<CatalogItem> items = [];
+    private Dictionary<string, string> images = new(StringComparer.OrdinalIgnoreCase);
+    private string search = string.Empty;
+    private string message = string.Empty;
+    private List<CatalogItem> filteredItems => items
+	   .Where(item => item.Code.Contains(search, StringComparison.OrdinalIgnoreCase) || item.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
+	   .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+	   try
+	   {
+		  await SampleDataInitializer.InitializeAsync();
+		  await RefreshAsync();
+	   }
+	   catch (Exception exception)
+	   {
+		  Logger.LogError(exception, "Could not initialize the product catalog.");
+		  message = $"Could not load the catalog. {exception.Message}";
+	   }
+    }
+
+    private async Task RefreshAsync()
+    {
+	   items = (await Mediator.Send(new ListCatalogItemsQuery())).ToList();
+	   images = (await Mediator.Send(new ListProductImagesQuery())).ToDictionary(image => image.ProductCode, image => image.ImageDataUrl, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private Task CreateItemAsync() => ShowItemDialogAsync(new CatalogItem());
+
+    private Task EditItemAsync(CatalogItem item) => ShowItemDialogAsync(item);
+
+    private async Task ShowItemDialogAsync(CatalogItem item)
+    {
+	   var image = string.IsNullOrWhiteSpace(item.Code) ? null : await Mediator.Send(new GetProductImageQuery(item.Code));
+		 var result = await DialogService.ShowDialogAsync<CatalogItemDialog>(new DialogOptions
+	   {
+		  Modal = true, Width = "720px", Data = new CatalogItemDialogData(item, image)
+	   });
+	   if (result.GetValue<CatalogItem>() is { } saved)
+	   {
+		  await RefreshAsync();
+		  message = $"Catalog item {saved.Code} saved.";
+	   }
+    }
+
+    private async Task DeleteItemAsync(CatalogItem item)
+    {
+		 var result = await DialogService.ShowDialogAsync<ConfirmationDialog>(new DialogOptions
+	   {
+		  Modal = true, Data = new ConfirmationDialogData(
+			 $"Delete {item.Name} ({item.Code}) from the Catalog? Its image is retained because campaigns may still reference this code.",
+			 "Delete item", () => Mediator.Send(new DeleteCatalogItemCommand(item.Code)))
+	   });
+	   if (result.GetValue<bool>())
+	   {
+		  try
+		  {
+			 await RefreshAsync();
+			 message = $"Catalog item {item.Code} deleted. Its image was retained.";
+		  }
+		  catch (Exception exception)
+		  {
+			 Logger.LogError(exception, "Catalog item {ProductCode} was deleted but the list could not be refreshed.", item.Code);
+			 message = $"Item deleted, but the catalog could not be refreshed. {exception.Message}";
+		  }
+	   }
+    }
+}

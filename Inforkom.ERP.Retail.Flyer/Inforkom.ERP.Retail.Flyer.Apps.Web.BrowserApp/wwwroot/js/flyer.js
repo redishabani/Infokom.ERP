@@ -15,6 +15,38 @@
         });
     }
 
+    function migrateCampaigns(value) {
+        const campaigns = JSON.parse(value || "[]");
+        let changed = false;
+        for (const campaign of campaigns) {
+            for (const offer of campaign.offers || []) {
+                if (!offer.item && offer.name) {
+                    offer.item = { code: offer.code, name: offer.name, unit: offer.unit || "", price: offer.oldPrice || 0 };
+                    changed = true;
+                }
+                if ("name" in offer || "unit" in offer || "oldPrice" in offer) {
+                    delete offer.name;
+                    delete offer.unit;
+                    delete offer.oldPrice;
+                    changed = true;
+                }
+            }
+        }
+        return { campaigns, changed };
+    }
+
+    window.flyerStorage = {
+        get: key => {
+            const value = localStorage.getItem(key);
+            if (key !== "inforkom-campaigns" || value === null) return value;
+            const migrated = migrateCampaigns(value);
+            if (migrated.changed) localStorage.setItem(key, JSON.stringify(migrated.campaigns));
+            return JSON.stringify(migrated.campaigns);
+        },
+        set: (key, value) => localStorage.setItem(key, value),
+        remove: key => localStorage.removeItem(key)
+    };
+
     async function withStore(mode, action) {
         const database = await openDatabase();
         return new Promise((resolve, reject) => {
@@ -72,14 +104,6 @@
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     }
 
-    function inlineStyles(source, target) {
-        const computed = getComputedStyle(source);
-        for (const property of computed) target.style.setProperty(property, computed.getPropertyValue(property), computed.getPropertyPriority(property));
-        for (let index = 0; index < source.children.length; index++) {
-            inlineStyles(source.children[index], target.children[index]);
-        }
-    }
-
     async function makeImageExportSafe(image) {
         const source = image.currentSrc || image.src;
         if (!source) throw new Error("Image has no source.");
@@ -132,88 +156,172 @@
         }
     }
 
-    function replaceWithImagePlaceholder(image) {
-        const placeholder = document.createElement("div");
-        placeholder.className = "image-placeholder";
-        placeholder.textContent = image.alt || "Image unavailable";
-        const computed = getComputedStyle(image);
-        placeholder.style.width = computed.width;
-        placeholder.style.height = computed.height;
-        placeholder.style.minWidth = computed.width;
-        placeholder.style.display = "grid";
-        placeholder.style.placeItems = "center";
-        placeholder.style.overflow = "hidden";
-        placeholder.style.textAlign = "center";
-        image.replaceWith(placeholder);
+    function isTransparent(color) {
+        return !color || color === "transparent" || /^rgba\([^)]*,\s*0(?:\.0+)?\)$/i.test(color);
     }
 
-    async function sanitizeExportImages(clone) {
-        const images = Array.from(clone.querySelectorAll("img"));
+    function roundedRect(context, x, y, width, height, radius) {
+        context.beginPath();
+        if (radius > 0 && typeof context.roundRect === "function") context.roundRect(x, y, width, height, radius);
+        else context.rect(x, y, width, height);
+    }
+
+    function drawElementBackground(context, element, pageBounds) {
+        const bounds = element.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) return;
+
+        const style = getComputedStyle(element);
+        const x = bounds.left - pageBounds.left;
+        const y = bounds.top - pageBounds.top;
+        const radius = parseFloat(style.borderTopLeftRadius) || 0;
+        const gradientColors = style.backgroundImage.startsWith("linear-gradient")
+            ? style.backgroundImage.match(/rgba?\([^)]*\)|#[\da-f]{3,8}/gi) || []
+            : [];
+
+        context.save();
+        if (gradientColors.length > 1) {
+            const gradient = context.createLinearGradient(x, y, x + bounds.width, y + bounds.height);
+            gradientColors.forEach((color, index) => gradient.addColorStop(index / (gradientColors.length - 1), color));
+            context.fillStyle = gradient;
+            roundedRect(context, x, y, bounds.width, bounds.height, radius);
+            context.fill();
+        } else if (!isTransparent(style.backgroundColor)) {
+            context.fillStyle = style.backgroundColor;
+            roundedRect(context, x, y, bounds.width, bounds.height, radius);
+            context.fill();
+        }
+
+        const borderWidth = parseFloat(style.borderTopWidth) || 0;
+        if (borderWidth && style.borderTopStyle !== "none") {
+            context.strokeStyle = style.borderTopColor;
+            context.lineWidth = borderWidth;
+            roundedRect(context, x + borderWidth / 2, y + borderWidth / 2,
+                Math.max(0, bounds.width - borderWidth), Math.max(0, bounds.height - borderWidth), radius);
+            context.stroke();
+        }
+        context.restore();
+    }
+
+    function drawPageText(context, page, pageBounds) {
+        const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let textNode;
+        while ((textNode = walker.nextNode())) {
+            const parent = textNode.parentElement;
+            const sourceText = textNode.nodeValue || "";
+            if (!parent || !sourceText.trim() || /^(SCRIPT|STYLE|NOSCRIPT)$/i.test(parent.tagName)) continue;
+
+            const style = getComputedStyle(parent);
+            if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
+
+            const fontSize = parseFloat(style.fontSize) || 12;
+            context.font = `${style.fontStyle} ${style.fontVariant} ${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
+            context.fillStyle = style.color;
+            context.textBaseline = "alphabetic";
+            if ("letterSpacing" in context) context.letterSpacing = style.letterSpacing;
+
+            const words = /\S+/g;
+            let match;
+            while ((match = words.exec(sourceText))) {
+                range.setStart(textNode, match.index);
+                range.setEnd(textNode, match.index + match[0].length);
+                const text = style.textTransform === "uppercase" ? match[0].toUpperCase()
+                    : style.textTransform === "lowercase" ? match[0].toLowerCase()
+                        : match[0];
+
+                for (const bounds of range.getClientRects()) {
+                    const x = bounds.left - pageBounds.left;
+                    const baseline = bounds.top - pageBounds.top + (bounds.height - fontSize) / 2 + fontSize * 0.82;
+                    context.fillText(text, x, baseline);
+                    if (parent.tagName === "S" || style.textDecorationLine.includes("line-through")) {
+                        const width = context.measureText(text).width;
+                        context.strokeStyle = style.textDecorationColor === "currentcolor" ? style.color : style.textDecorationColor;
+                        context.lineWidth = Math.max(1, fontSize / 12);
+                        context.beginPath();
+                        context.moveTo(x, baseline - fontSize * 0.3);
+                        context.lineTo(x + width, baseline - fontSize * 0.3);
+                        context.stroke();
+                    }
+                }
+            }
+        }
+    }
+
+    async function drawPageImages(context, page, pageBounds) {
         let skipped = 0;
-        await Promise.all(images.map(async image => {
+        for (const image of page.querySelectorAll("img")) {
+            const bounds = image.getBoundingClientRect();
+            if (!bounds.width || !bounds.height) continue;
+
+            const safeImage = image.cloneNode();
             try {
-                await makeImageExportSafe(image);
+                await makeImageExportSafe(safeImage);
+                const x = bounds.left - pageBounds.left;
+                const y = bounds.top - pageBounds.top;
+                const width = bounds.width;
+                const height = bounds.height;
+                const style = getComputedStyle(image);
+                const radius = parseFloat(style.borderTopLeftRadius) || 0;
+                const sourceWidth = safeImage.naturalWidth || width;
+                const sourceHeight = safeImage.naturalHeight || height;
+
+                context.save();
+                try {
+                    roundedRect(context, x, y, width, height, radius);
+                    context.clip();
+                    if (style.objectFit === "cover") {
+                        const scale = Math.max(width / sourceWidth, height / sourceHeight);
+                        const cropWidth = width / scale;
+                        const cropHeight = height / scale;
+                        context.drawImage(safeImage, (sourceWidth - cropWidth) / 2, (sourceHeight - cropHeight) / 2,
+                            cropWidth, cropHeight, x, y, width, height);
+                    } else {
+                        const scale = Math.min(width / sourceWidth, height / sourceHeight);
+                        const drawWidth = sourceWidth * scale;
+                        const drawHeight = sourceHeight * scale;
+                        context.drawImage(safeImage, x + (width - drawWidth) / 2, y + (height - drawHeight) / 2,
+                            drawWidth, drawHeight);
+                    }
+                } finally {
+                    context.restore();
+                }
             } catch (error) {
                 skipped++;
                 console.warn("Omitting an image that cannot be safely rendered in the campaign export.", error);
-                replaceWithImagePlaceholder(image);
-            }
-        }));
-
-        for (const element of [clone, ...clone.querySelectorAll("*")]) {
-            for (const property of Array.from(element.style)) {
-                if (/url\s*\(/i.test(element.style.getPropertyValue(property))) {
-                    element.style.setProperty(property, "none", "important");
-                    skipped++;
-                }
             }
         }
         return skipped;
     }
 
     async function exportPage(page, index, format) {
-        const clone = page.cloneNode(true);
-        inlineStyles(page, clone);
-        clone.style.margin = "0";
-        clone.style.transform = "none";
-        const skippedImages = await sanitizeExportImages(clone);
         const bounds = page.getBoundingClientRect();
         const width = Math.ceil(bounds.width);
         const height = Math.ceil(bounds.height);
         if (!width || !height) throw new Error("The campaign page has no exportable dimensions.");
-        const markup = new XMLSerializer().serializeToString(clone);
-        const xhtml = `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;overflow:hidden">${markup}</div>`;
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width * 3}" height="${height * 3}" viewBox="0 0 ${width} ${height}"><foreignObject width="${width}" height="${height}">${xhtml}</foreignObject></svg>`;
-        const image = new Image();
-        const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
-        try {
-            await new Promise((resolve, reject) => {
-                image.onload = resolve;
-                image.onerror = () => reject(new Error("Could not render this A4 page for image export."));
-                image.src = svgUrl;
-            });
-            const canvas = document.createElement("canvas");
-            canvas.width = width * 3;
-            canvas.height = height * 3;
-            const context = canvas.getContext("2d");
-            if (!context) throw new Error("Canvas export is unavailable in this browser.");
-            if (format === "jpeg") {
-                context.fillStyle = "#ffffff";
-                context.fillRect(0, 0, canvas.width, canvas.height);
-            }
-            context.drawImage(image, 0, 0, canvas.width, canvas.height);
-            const blob = await new Promise((resolve, reject) =>
-                canvas.toBlob(result => result ? resolve(result) : reject(new Error("Image encoding failed.")), `image/${format}`, 0.96));
-            downloadBlob(`campaign-page-${index + 1}.${format === "jpeg" ? "jpg" : "png"}`, blob);
-            return skippedImages;
-        } catch (error) {
-            if (error?.name === "SecurityError") {
-                throw new Error("The campaign page still contains an image or resource that cannot be exported because of browser cross-origin restrictions.", { cause: error });
-            }
-            throw error;
-        } finally {
-            URL.revokeObjectURL(svgUrl);
+        const canvas = document.createElement("canvas");
+        canvas.width = width * 3;
+        canvas.height = height * 3;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas export is unavailable in this browser.");
+        context.scale(3, 3);
+        if (format === "jpeg") {
+            context.fillStyle = "#ffffff";
+            context.fillRect(0, 0, width, height);
         }
+
+        context.save();
+        context.beginPath();
+        context.rect(0, 0, width, height);
+        context.clip();
+        for (const element of [page, ...page.querySelectorAll("*")]) drawElementBackground(context, element, bounds);
+        const skippedImages = await drawPageImages(context, page, bounds);
+        drawPageText(context, page, bounds);
+        context.restore();
+
+        const blob = await new Promise((resolve, reject) =>
+            canvas.toBlob(result => result ? resolve(result) : reject(new Error("Image encoding failed.")), `image/${format}`, 0.96));
+        downloadBlob(`campaign-page-${index + 1}.${format === "jpeg" ? "jpg" : "png"}`, blob);
+        return skippedImages;
     }
 
     window.flyerFiles = {

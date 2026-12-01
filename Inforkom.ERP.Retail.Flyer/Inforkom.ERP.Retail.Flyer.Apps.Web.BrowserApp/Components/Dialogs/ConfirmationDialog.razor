@@ -1,0 +1,40 @@
+@inherits FluentDialogInstance
+
+<FluentDialogBody>
+    @if (!string.IsNullOrWhiteSpace(error)) { <p class="notice" role="alert">@error</p> }
+    <p>@message</p>
+    <div class="dialog-footer">
+	   <FluentButton OnClick="CancelAsync">Cancel</FluentButton>
+	   <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ConfirmAsync">@confirmLabel</FluentButton>
+    </div>
+</FluentDialogBody>
+
+@code {
+    private string message = string.Empty;
+    private string confirmLabel = "Confirm";
+    private Func<Task>? confirmAsync;
+    private string error = string.Empty;
+
+    protected override void OnInitializeDialog(DialogOptionsHeader header, DialogOptionsFooter footer)
+    {
+	   var data = (ConfirmationDialogData)DialogInstance.Options.Data!;
+	   message = data.Message;
+	   confirmLabel = data.ConfirmLabel;
+	   confirmAsync = data.ConfirmAsync;
+	   header.Title = "Confirm action";
+    }
+
+    private Task ConfirmAsync() => OnActionClickedAsync(true);
+    private Task CancelAsync() => OnActionClickedAsync(false);
+
+    protected override async Task OnActionClickedAsync(bool primaryAction)
+    {
+	   if (!primaryAction) { await DialogInstance.CancelAsync(); return; }
+	   try
+	   {
+		  await confirmAsync!();
+		  await DialogInstance.CloseAsync(true);
+	   }
+	   catch (Exception exception) { error = $"The action could not be completed. {exception.Message}"; }
+    }
+}

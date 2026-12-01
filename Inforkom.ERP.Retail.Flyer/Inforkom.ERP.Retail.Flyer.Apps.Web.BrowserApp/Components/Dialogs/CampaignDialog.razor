@@ -1,0 +1,97 @@
+@inherits FluentDialogInstance
+@inject IMediator Mediator
+
+<FluentDialogBody>
+    @if (!string.IsNullOrWhiteSpace(error)) { <p class="notice" role="alert">@error</p> }
+    <div class="form-grid">
+	   <FluentTextInput Label="Campaign title" @bind-Value="draft.Title" />
+	   <FluentTextInput Label="Subtitle" @bind-Value="draft.Subtitle" />
+	   <FluentTextInput Label="Valid from (YYYY-MM-DD)" @bind-Value="validFrom" />
+	   <FluentTextInput Label="Valid to (YYYY-MM-DD)" @bind-Value="validTo" />
+	   <FluentTextInput Label="Store contact and footer" @bind-Value="draft.StoreFooter" />
+	   <FluentSelect TOption="string" TValue="string" Label="A4 template" @bind-Value="draft.Template">
+		  @foreach (var template in CampaignTemplates.All) { <FluentOption TValue="string" Value="@template">@template</FluentOption> }
+	   </FluentSelect>
+    </div>
+    <div class="toggle-row">
+	   <FluentCheckbox @bind-Value="draft.MultiPage" Label="Allow multiple A4 pages" />
+	   <FluentCheckbox @bind-Value="draft.ShowCover" Label="Add optional cover page" />
+    </div>
+    @if (draft.MultiPage && draft.ShowCover)
+    {
+	   <div class="form-grid cover-fields">
+		  <FluentTextInput Label="Cover headline" @bind-Value="draft.CoverHeadline" />
+		  <label class="file-action">Upload store banner<InputFile OnChange="UploadBannerAsync" accept="image/*" /></label>
+	   </div>
+    }
+    <div class="dialog-footer">
+	   <FluentButton OnClick="CancelAsync">Cancel</FluentButton>
+	   <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveAsync">Save campaign</FluentButton>
+    </div>
+</FluentDialogBody>
+
+@code {
+    private Campaign draft = new();
+    private string validFrom = string.Empty;
+    private string validTo = string.Empty;
+    private string error = string.Empty;
+
+    protected override void OnInitializeDialog(DialogOptionsHeader header, DialogOptionsFooter footer)
+    {
+	   var data = (CampaignDialogData)DialogInstance.Options.Data!;
+	   draft = Clone(data.Campaign);
+	   validFrom = draft.ValidFrom.ToString("yyyy-MM-dd");
+	   validTo = draft.ValidTo.ToString("yyyy-MM-dd");
+	   header.Title = data.IsNew ? "New campaign" : "Edit campaign";
+    }
+
+    private Task SaveAsync() => OnActionClickedAsync(true);
+    private Task CancelAsync() => OnActionClickedAsync(false);
+
+    protected override async Task OnActionClickedAsync(bool primaryAction)
+    {
+	   if (!primaryAction) { await DialogInstance.CancelAsync(); return; }
+	   if (!DateOnly.TryParse(validFrom, out var from) || !DateOnly.TryParse(validTo, out var to) || to < from)
+	   {
+		  error = "Enter a valid date range in YYYY-MM-DD format.";
+		  return;
+	   }
+
+	   draft.ValidFrom = from;
+	   draft.ValidTo = to;
+	   try
+	   {
+		  var saved = await Mediator.Send(new SaveCampaignCommand(draft));
+		  await DialogInstance.CloseAsync(saved);
+	   }
+	   catch (Exception exception) { error = $"Could not save the campaign. {exception.Message}"; }
+    }
+
+    private async Task UploadBannerAsync(InputFileChangeEventArgs args)
+    {
+	   var file = args.File;
+	   if (!file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) { error = "Choose a valid banner image."; return; }
+	   try
+	   {
+		  await using var stream = file.OpenReadStream(20 * 1024 * 1024);
+		  await using var buffer = new MemoryStream();
+		  await stream.CopyToAsync(buffer);
+		  draft.CoverBannerDataUrl = $"data:{file.ContentType};base64,{Convert.ToBase64String(buffer.ToArray())}";
+		  error = string.Empty;
+	   }
+	   catch (Exception exception) { error = $"Could not upload the campaign banner. {exception.Message}"; }
+    }
+
+    private static Campaign Clone(Campaign source) => new()
+    {
+	   Id = source.Id, Title = source.Title, Subtitle = source.Subtitle, ValidFrom = source.ValidFrom,
+	   ValidTo = source.ValidTo, StoreFooter = source.StoreFooter, Template = source.Template,
+	   MultiPage = source.MultiPage, ShowCover = source.ShowCover, CoverHeadline = source.CoverHeadline,
+	   CoverBannerDataUrl = source.CoverBannerDataUrl, Offers = source.Offers.Select(offer => new CampaignOffer
+	   {
+		  Id = offer.Id, Code = offer.Code, Item = offer.Item, PageTitle = offer.PageTitle,
+		  ShortText = offer.ShortText, OfferPrice = offer.OfferPrice, Section = offer.Section,
+		  Order = offer.Order, IsFeatured = offer.IsFeatured
+	   }).ToList()
+    };
+}

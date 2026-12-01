@@ -1,0 +1,154 @@
+@inherits FluentDialogInstance
+@inject IMediator Mediator
+@inject IProductImageStore Images
+
+<FluentDialogBody>
+    @if (!string.IsNullOrWhiteSpace(error)) { <p class="notice" role="alert">@error</p> }
+    <FluentSelect TOption="string" TValue="string" Label="Catalog product" Value="selectedCode" ValueChanged="CatalogSelectionChanged">
+		  <FluentOption TValue="string" Value="@NewItemCode">Enter a campaign-only product</FluentOption>
+	   @foreach (var catalogItem in catalogItems)
+	   {
+		  <FluentOption TValue="string" Value="@catalogItem.Code">@catalogItem.Code — @catalogItem.Name</FluentOption>
+	   }
+    </FluentSelect>
+    <div class="form-grid">
+	   <FluentTextInput Label="Product code / SKU" @bind-Value="draft.Code" />
+	   <FluentTextInput Label="Product name" @bind-Value="itemName" />
+	   <FluentTextInput Label="Unit / pack size" @bind-Value="itemUnit" />
+	   <FluentNumberInput TValue="decimal" Label="Base price" @bind-Value="basePrice" />
+	   <FluentTextInput Label="Section" @bind-Value="draft.Section" />
+	   <FluentTextInput Label="Free-text page title" @bind-Value="draft.PageTitle" />
+	   <FluentTextInput Label="Optional short offer label" @bind-Value="draft.ShortText" />
+	   <FluentNumberInput TValue="decimal" Label="Offer price" @bind-Value="draft.OfferPrice" />
+    </div>
+    <div class="toggle-row">
+	   <FluentCheckbox @bind-Value="draft.IsFeatured" Label="Feature on cover page" />
+	   <FluentCheckbox @bind-Value="saveToCatalog" Label="Save also to Catalog" />
+	   <span class="discount-preview">@Discount% discount</span>
+    </div>
+    <div class="offer-image-upload">
+	   @if (!string.IsNullOrWhiteSpace(imageDataUrl)) { <img class="offer-thumb" src="@imageDataUrl" alt="Product image for @draft.Code" /> }
+	   else { <span class="missing-image">No stored image for this product code.</span> }
+	   <label class="file-action">Upload / replace product image<InputFile OnChange="SelectImageAsync" accept="image/*" /></label>
+    </div>
+    <div class="dialog-footer">
+	   <FluentButton OnClick="CancelAsync">Cancel</FluentButton>
+	   <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveAsync">Save offer</FluentButton>
+    </div>
+</FluentDialogBody>
+
+@code {
+	   private const string NewItemCode = "__new";
+    private CampaignOffer draft = new();
+    private IReadOnlyList<CatalogItem> catalogItems = [];
+    private Guid campaignId;
+    private string selectedCode = string.Empty;
+    private string itemName = string.Empty;
+    private string itemUnit = string.Empty;
+    private decimal basePrice;
+    private bool saveToCatalog;
+    private string? imageDataUrl;
+    private ProductImageAsset? pendingImage;
+    private string error = string.Empty;
+    private decimal Discount => basePrice > 0 && draft.OfferPrice < basePrice ? Math.Round((basePrice - draft.OfferPrice) / basePrice * 100, MidpointRounding.AwayFromZero) : 0;
+
+    protected override void OnInitializeDialog(DialogOptionsHeader header, DialogOptionsFooter footer)
+    {
+	   var data = (OfferDialogData)DialogInstance.Options.Data!;
+	   campaignId = data.CampaignId;
+	   catalogItems = data.CatalogItems;
+	   draft = Clone(data.Offer);
+		 var catalogItem = catalogItems.FirstOrDefault(item => item.Code.Equals(draft.Code, StringComparison.OrdinalIgnoreCase));
+	   if (catalogItem is not null)
+		  draft.Item = new CatalogItemSnapshot(catalogItem.Code, catalogItem.Name, catalogItem.Unit, catalogItem.Price);
+	   itemName = draft.Item?.Name ?? string.Empty;
+	   itemUnit = draft.Item?.Unit ?? string.Empty;
+	   basePrice = draft.Item?.Price ?? 0;
+	    selectedCode = catalogItems.Any(item => item.Code.Equals(draft.Code, StringComparison.OrdinalIgnoreCase)) ? draft.Code : NewItemCode;
+	   saveToCatalog = false;
+	   header.Title = data.IsNew ? "Add offer" : "Edit offer";
+    }
+
+    private Task SaveAsync() => OnActionClickedAsync(true);
+    private Task CancelAsync() => OnActionClickedAsync(false);
+
+    protected override async Task OnInitializedAsync()
+    {
+	   await base.OnInitializedAsync();
+	   await LoadImageAsync(draft.Code);
+    }
+
+    protected override async Task OnActionClickedAsync(bool primaryAction)
+    {
+	   if (!primaryAction) { await DialogInstance.CancelAsync(); return; }
+	   draft.Code = NormalizeCode(draft.Code);
+	   if (draft.Code.Length == 0 || string.IsNullOrWhiteSpace(itemName)) { error = "A product code and name are required."; return; }
+	   draft.Item = new CatalogItemSnapshot(draft.Code, itemName.Trim(), itemUnit.Trim(), basePrice);
+	   try
+	   {
+		  var saved = await Mediator.Send(new SaveCampaignOfferCommand(campaignId, draft, saveToCatalog));
+		  if (pendingImage is not null)
+			 await Mediator.Send(new SaveProductImageCommand(pendingImage with { ProductCode = draft.Code }));
+		  await DialogInstance.CloseAsync(saved);
+	   }
+	   catch (Exception exception) { error = $"Could not save the offer. {exception.Message}"; }
+    }
+
+    private Task CatalogSelectionChanged(string? code)
+    {
+	   selectedCode = code ?? string.Empty;
+	   var selected = catalogItems.FirstOrDefault(item => item.Code == selectedCode);
+	   if (selected is not null)
+	   {
+		  draft.Code = selected.Code;
+		  itemName = selected.Name;
+		  itemUnit = selected.Unit;
+		  basePrice = selected.Price;
+		  saveToCatalog = false;
+		  _ = LoadImageAsync(selected.Code);
+	   }
+	   else
+	   {
+		  draft.Code = string.Empty;
+		  itemName = string.Empty;
+		  itemUnit = string.Empty;
+		  basePrice = 0;
+		  imageDataUrl = null;
+		  pendingImage = null;
+	   }
+	   return Task.CompletedTask;
+    }
+
+    private async Task LoadImageAsync(string code)
+    {
+	   if (string.IsNullOrWhiteSpace(code)) return;
+	   var image = await Images.GetAsync(code);
+	   imageDataUrl = pendingImage?.ImageDataUrl ?? image?.ImageDataUrl;
+	   await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SelectImageAsync(InputFileChangeEventArgs args)
+    {
+	   var file = args.File;
+	   if (!file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) { error = "Choose a valid image."; return; }
+	   try
+	   {
+		  await using var stream = file.OpenReadStream(20 * 1024 * 1024);
+		  await using var memory = new MemoryStream();
+		  await stream.CopyToAsync(memory);
+		  pendingImage = new ProductImageAsset(NormalizeCode(draft.Code), file.Name, file.ContentType,
+			 $"data:{file.ContentType};base64,{Convert.ToBase64String(memory.ToArray())}", DateTimeOffset.UtcNow);
+		  imageDataUrl = pendingImage.ImageDataUrl;
+	   }
+	   catch (Exception exception) { error = $"Could not read the selected image. {exception.Message}"; }
+    }
+
+    private static CampaignOffer Clone(CampaignOffer source) => new()
+    {
+	   Id = source.Id, Code = source.Code, Item = source.Item, PageTitle = source.PageTitle,
+	   ShortText = source.ShortText, OfferPrice = source.OfferPrice, Section = source.Section,
+	   Order = source.Order, IsFeatured = source.IsFeatured
+    };
+
+    private static string NormalizeCode(string code) => new(code.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+}

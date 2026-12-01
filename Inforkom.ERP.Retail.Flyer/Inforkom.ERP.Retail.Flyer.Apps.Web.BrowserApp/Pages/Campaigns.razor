@@ -1,244 +1,61 @@
 @page "/campaigns"
 @inject IMediator Mediator
-@inject IAssetLibrary AssetLibrary
 @inject SampleDataInitializer SampleDataInitializer
 @inject IJSRuntime JS
 @inject ILogger<Campaigns> Logger
+@inject IDialogService DialogService
 
 <PageTitle>Campaigns | Flyer Studio</PageTitle>
 <div class="workspace-heading">
     <div><p class="eyebrow">CAMPAIGN WORKSPACE</p><h1>Campaigns</h1><p>Build, paginate and export print-ready retail offers.</p></div>
-    <FluentButton Appearance="ButtonAppearance.Primary" OnClick="CreateCampaign">New campaign</FluentButton>
+    <FluentButton Appearance="ButtonAppearance.Primary" OnClick="CreateCampaignAsync">New campaign</FluentButton>
 </div>
-
-@if (!string.IsNullOrWhiteSpace(message))
-{
-    <div class="notice" role="status">@message</div>
-}
+@if (!string.IsNullOrWhiteSpace(message)) { <div class="notice" role="status">@message</div> }
 <div class="campaign-layout">
-    <aside class="panel campaign-list">
-        <h2>Your campaigns</h2>
-        @foreach (var saved in campaigns.OrderByDescending(c => c.ValidFrom))
-        {
-            <div class="campaign-list-item">
-                <FluentButton OnClick="() => OpenCampaignAsync(saved.Id)">@saved.Title</FluentButton>
-                <span>@saved.ValidFrom.ToString("MMM d") – @saved.ValidTo.ToString("MMM d")</span>
-                <FluentButton OnClick="() => RequestDeleteCampaign(saved)">Delete</FluentButton>
-            </div>
-        }
-        @if (campaigns.Count == 0)
-        {
-            <p class="muted">No campaigns yet. Create one to get started.</p>
-        }
-    </aside>
-
+    <CampaignList Campaigns="campaigns" OnSelect="OpenCampaignAsync" OnDelete="RequestDeleteCampaignAsync" />
     <main>
         <section class="panel editor-panel">
             <div class="section-title">
                 <div><p class="eyebrow">CAMPAIGN DETAILS</p><h2>@campaign.Title</h2><p>@DateRange · @campaign.Offers.Count offers</p></div>
                 <div class="actions">
-                    <FluentButton OnClick="OpenCampaignEditor">Edit details</FluentButton>
-                    <FluentButton OnClick="() => RequestDeleteCampaign(campaign)">Delete campaign</FluentButton>
+                    <FluentButton OnClick="EditCampaignAsync">Edit details</FluentButton>
+                    <FluentButton OnClick="() => RequestDeleteCampaignAsync(campaign)">Delete campaign</FluentButton>
                 </div>
             </div>
             <p>@campaign.Subtitle</p>
             <p class="muted">@(campaign.MultiPage ? "Multi-page A4" : "Single-page A4") · @(campaign.ShowCover && campaign.MultiPage ? "Cover page included" : "No cover page") · @campaign.Template</p>
         </section>
-
         <section class="panel import-panel">
-            <div><p class="eyebrow">OFFER IMPORT</p><h2>Bring in product rows</h2><p>Import CSV or paste rows. Add and edit individual products in a dialog.</p></div>
-            <FluentButton OnClick="OpenImportDialog">Import offers</FluentButton>
+            <div><p class="eyebrow">OFFER IMPORT</p><h2>Bring in product rows</h2><p>Import CSV / TSV or paste rows. Catalog matches and campaign-only products are supported.</p></div>
+            <FluentButton OnClick="OpenImportDialogAsync">Import offers</FluentButton>
         </section>
-
-        <section class="panel offers-panel">
-            <div class="section-title"><div><p class="eyebrow">OFFER EDITOR</p><h2>@campaign.Offers.Count offers</h2></div><FluentButton Appearance="ButtonAppearance.Primary" OnClick="AddOffer">Add offer</FluentButton></div>
-            @if (campaign.Offers.Count == 0)
-            {
-                <p class="muted">Import a list or add an offer to start designing.</p>
-            }
-            @foreach (var offer in campaign.Offers.OrderBy(offer => offer.Order))
-            {
-                <div class="offer-summary">
-                    <div class="offer-summary-main">
-                        @if (ImageFor(offer.Code) is { } image)
-                        {
-                            <img class="offer-thumb" src="@image" alt="Image for @offer.Code" />
-                        }
-                        <div><strong>@offer.Name</strong><span>@offer.Code · @offer.Unit · @offer.Section</span><small>@offer.PageTitle</small></div>
-                    </div>
-                    <div class="offer-summary-price"><s>@offer.OldPrice.ToString("C")</s><strong>@offer.OfferPrice.ToString("C")</strong><span>@offer.DiscountPercentage% off</span></div>
-                    <div class="offer-summary-actions">
-                        <FluentButton OnClick="() => MoveOffer(offer, -1)">Move up</FluentButton>
-                        <FluentButton OnClick="() => MoveOffer(offer, 1)">Move down</FluentButton>
-                        <FluentButton OnClick="() => EditOffer(offer)">Edit</FluentButton>
-                        <FluentButton OnClick="() => RequestDeleteOffer(offer)">Delete</FluentButton>
-                    </div>
-                </div>
-            }
-        </section>
-
-        <section class="preview-toolbar">
-            <div><p class="eyebrow">PRINT PREVIEW</p><h2>@campaign.Template</h2><span>@pages.Count A4 page(s)</span></div>
-            <div class="actions"><FluentButton OnClick="Print">Print / Save PDF</FluentButton><FluentButton OnClick="ExportPngAsync">Export PNG</FluentButton><FluentButton OnClick="ExportJpegAsync">Export JPG</FluentButton></div>
-        </section>
+        <OfferList Offers="campaign.Offers" CatalogItems="catalogByCode" ImageByCode="imageByCode"
+                   OnAdd="AddOfferAsync" OnEdit="EditOfferAsync" OnDelete="RequestDeleteOfferAsync" OnMove="MoveOfferAsync" />
+        <ExportBar Template="campaign.Template" PageCount="pages.Count" OnPrint="PrintAsync" OnExportPng="ExportPngAsync" OnExportJpeg="ExportJpegAsync" />
         <div id="campaign-preview" class="campaign-preview">
             @foreach (var page in pages)
             {
-                <article class="campaign-page @templateClass @(page.IsCover ? "cover-page" : string.Empty)">
-                    @if (page.IsCover)
-                    {
-                        @if (!string.IsNullOrWhiteSpace(campaign.CoverBannerDataUrl)) { <img class="cover-banner" src="@campaign.CoverBannerDataUrl" alt="Store banner" /> }
-                        <p class="cover-kicker">@campaign.Subtitle</p>
-                        <h1>@(string.IsNullOrWhiteSpace(campaign.CoverHeadline) ? campaign.Title : campaign.CoverHeadline)</h1>
-                        <p class="cover-dates">@DateRange</p>
-                        <div class="hero-grid">
-                            @foreach (var offer in campaign.Offers.Where(offer => offer.IsFeatured).Take(4))
-                            {
-                                @OfferCard(offer)
-                            }
-                        </div>
-                        <footer>@campaign.StoreFooter</footer>
-                    }
-                    else
-                    {
-                        <header class="flyer-header">
-                            <div class="flyer-campaign-heading"><p class="eyebrow">@campaign.Subtitle</p><h1>@campaign.Title</h1><span>@DateRange</span></div>
-                            <strong class="flyer-page-title">@(page.PageTitle)</strong>
-                        </header>
-                        @foreach (var section in page.Offers.GroupBy(offer => string.IsNullOrWhiteSpace(offer.Section) ? "Offers" : offer.Section))
-                        {
-                            <section class="flyer-section">
-                                <h2>@section.Key</h2>
-                                <div class="offer-grid">
-                                    @foreach (var offer in section) { @OfferCard(offer) }
-                                </div>
-                            </section>
-                        }
-                        <footer>@campaign.StoreFooter <span>Page @(page.Number)</span></footer>
-                    }
-                </article>
+                @if (page.IsCover)
+                {
+                    <CampaignCover Campaign="campaign" TemplateClass="templateClass" CatalogItems="catalogByCode" ImageByCode="imageByCode" />
+                }
+                else
+                {
+                    <A4CampaignPage Campaign="campaign" Page="page" TemplateClass="templateClass" CatalogItems="catalogByCode" ImageByCode="imageByCode" />
+                }
             }
         </div>
     </main>
 </div>
 
-<FluentDialog @bind-Hidden="campaignDialogHidden" Modal="true" TrapFocus="true" PreventScroll="true">
-    <div class="dialog-header">@((isNew ? "New campaign" : "Edit campaign"))</div>
-    <FluentDialogBody>
-        @if (!string.IsNullOrWhiteSpace(message)) { <p class="notice" role="alert">@message</p> }
-        <div class="form-grid">
-            <FluentTextInput Label="Campaign title" @bind-Value="campaignDraft.Title" />
-            <FluentTextInput Label="Subtitle" @bind-Value="campaignDraft.Subtitle" />
-            <FluentTextInput Label="Valid from (YYYY-MM-DD)" @bind-Value="draftValidFrom" />
-            <FluentTextInput Label="Valid to (YYYY-MM-DD)" @bind-Value="draftValidTo" />
-            <FluentTextInput Label="Store contact and footer" @bind-Value="campaignDraft.StoreFooter" />
-            <FluentSelect TOption="string" TValue="string" Label="A4 template" @bind-Value="campaignDraft.Template">
-                @foreach (var template in CampaignTemplates.All)
-                {
-                    <FluentOption TValue="string" Value="@template">@template</FluentOption>
-                }
-            </FluentSelect>
-        </div>
-        <div class="toggle-row">
-            <FluentCheckbox @bind-Value="campaignDraft.MultiPage" Label="Allow multiple A4 pages" />
-            <FluentCheckbox @bind-Value="campaignDraft.ShowCover" Label="Add optional cover page" />
-        </div>
-        @if (campaignDraft.MultiPage && campaignDraft.ShowCover)
-        {
-            <div class="form-grid cover-fields">
-                <FluentTextInput Label="Cover headline" @bind-Value="campaignDraft.CoverHeadline" />
-                <label class="file-action">Upload store banner<InputFile OnChange="UploadBannerAsync" accept="image/*" /></label>
-            </div>
-        }
-    </FluentDialogBody>
-    <div class="dialog-footer">
-        <FluentButton OnClick="CloseCampaignDialog">Cancel</FluentButton>
-        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveCampaignAsync">Save campaign</FluentButton>
-    </div>
-</FluentDialog>
-
-<FluentDialog @bind-Hidden="offerDialogHidden" Modal="true" TrapFocus="true" PreventScroll="true">
-    <div class="dialog-header">@(isNewOffer ? "Add offer" : "Edit offer")</div>
-    <FluentDialogBody>
-        @if (!string.IsNullOrWhiteSpace(message)) { <p class="notice" role="alert">@message</p> }
-        <div class="form-grid">
-            <FluentTextInput Label="Product code (SKU / barcode)" @bind-Value="offerDraft.Code" />
-            <FluentTextInput Label="Product name" @bind-Value="offerDraft.Name" />
-            <FluentTextInput Label="Description / unit" @bind-Value="offerDraft.Unit" />
-            <FluentTextInput Label="Section" @bind-Value="offerDraft.Section" />
-            <FluentTextInput Label="Free-text page title" @bind-Value="offerDraft.PageTitle" />
-            <FluentTextInput Label="Optional short offer label" @bind-Value="offerDraft.ShortText" />
-            <FluentNumberInput TValue="decimal" Label="Base price" @bind-Value="offerDraft.OldPrice" />
-            <FluentNumberInput TValue="decimal" Label="Offer price" @bind-Value="offerDraft.OfferPrice" />
-        </div>
-        <div class="toggle-row">
-            <FluentCheckbox @bind-Value="offerDraft.IsFeatured" Label="Feature on cover page" />
-            <span class="discount-preview">@offerDraft.DiscountPercentage% discount</span>
-        </div>
-        <div class="offer-image-upload">
-            @if (ImageFor(offerDraft.Code) is { } image)
-            {
-                <img class="offer-thumb" src="@image" alt="Product image for @offerDraft.Code" />
-            }
-            else
-            {
-                <span class="missing-image">No stored image for this product code.</span>
-            }
-            <label class="file-action">Upload product image<InputFile OnChange="args => UploadOfferImageAsync(offerDraft.Code, args)" accept="image/*" /></label>
-        </div>
-    </FluentDialogBody>
-    <div class="dialog-footer">
-        <FluentButton OnClick="CloseOfferDialog">Cancel</FluentButton>
-        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="SaveOfferAsync">Save offer</FluentButton>
-    </div>
-</FluentDialog>
-
-<FluentDialog @bind-Hidden="importDialogHidden" Modal="true" TrapFocus="true" PreventScroll="true">
-    <div class="dialog-header">Import offers</div>
-    <FluentDialogBody>
-        @if (!string.IsNullOrWhiteSpace(message)) { <p class="notice" role="alert">@message</p> }
-        <p>Expected columns: Code, Name, Unit/Volume, OldPrice, OfferPrice, Category/Section, PageTitle, ShortText.</p>
-        <label class="file-action">Choose CSV or spreadsheet export<InputFile OnChange="ImportFileAsync" accept=".csv,text/csv,.tsv,text/tab-separated-values" /></label>
-        <FluentTextArea Label="Paste rows from Excel or CSV" Rows="8" @bind-Value="pastedRows" />
-    </FluentDialogBody>
-    <div class="dialog-footer">
-        <FluentButton OnClick="() => importDialogHidden = true">Cancel</FluentButton>
-        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ImportPastedAsync">Import offers</FluentButton>
-    </div>
-</FluentDialog>
-
-<FluentDialog @bind-Hidden="deleteDialogHidden" Modal="true" TrapFocus="true" PreventScroll="true">
-    <div class="dialog-header">Confirm deletion</div>
-    <FluentDialogBody>
-        @if (!string.IsNullOrWhiteSpace(message)) { <p class="notice" role="alert">@message</p> }
-        <p>@deletePrompt</p>
-    </FluentDialogBody>
-    <div class="dialog-footer">
-        <FluentButton OnClick="() => deleteDialogHidden = true">Cancel</FluentButton>
-        <FluentButton Appearance="ButtonAppearance.Primary" OnClick="ConfirmDeleteAsync">Delete</FluentButton>
-    </div>
-</FluentDialog>
-
 @code {
     private Campaign campaign = new();
-    private Campaign campaignDraft = new();
-    private CampaignOffer offerDraft = new();
     private List<Campaign> campaigns = [];
     private List<CampaignPage> pages = [];
+    private Dictionary<string, CatalogItem> catalogByCode = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> imageByCode = new(StringComparer.OrdinalIgnoreCase);
-    private Campaign? pendingCampaignDelete;
-    private CampaignOffer? pendingOfferDelete;
-    private string draftValidFrom = string.Empty;
-    private string draftValidTo = string.Empty;
-    private string pastedRows = string.Empty;
     private string message = string.Empty;
-    private string deletePrompt = string.Empty;
-    private bool isNew = true;
-    private bool isNewOffer;
-    private bool campaignDialogHidden = true;
-    private bool offerDialogHidden = true;
-    private bool importDialogHidden = true;
-    private bool deleteDialogHidden = true;
+
     private string templateClass => campaign.Template switch
     {
         CampaignTemplates.BoldPromo => "template-bold",
@@ -253,91 +70,38 @@
         try
         {
             await SampleDataInitializer.InitializeAsync();
-            campaigns = (await Mediator.Send(new ListCampaignsQuery())).ToList();
-            campaign = campaigns.FirstOrDefault() ?? new Campaign();
-            imageByCode = (await AssetLibrary.ListAsync())
-                .ToDictionary(asset => asset.ProductCode, asset => asset.ImageDataUrl, StringComparer.OrdinalIgnoreCase);
+            await RefreshAllAsync();
         }
         catch (Exception exception)
         {
             Logger.LogError(exception, "Could not initialize campaign data.");
             message = $"Could not load campaign data. {exception.Message}";
-            campaign = campaigns.FirstOrDefault() ?? new Campaign();
-        }
-
-        try
-        {
-            await RefreshPagesAsync();
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not create the initial campaign preview.");
-            message = string.IsNullOrWhiteSpace(message)
-                ? $"Could not create the campaign preview. {exception.Message}"
-                : $"{message} The campaign preview could not be created. {exception.Message}";
         }
     }
 
-    private string? ImageFor(string code) => imageByCode.GetValueOrDefault(BrowserAssetLibrary.NormalizeCode(code));
-
-    private void CreateCampaign()
+    private async Task RefreshAllAsync()
     {
-        message = string.Empty;
-        isNew = true;
-        campaignDraft = new Campaign();
-        draftValidFrom = campaignDraft.ValidFrom.ToString("yyyy-MM-dd");
-        draftValidTo = campaignDraft.ValidTo.ToString("yyyy-MM-dd");
-        campaignDialogHidden = false;
+        campaigns = (await Mediator.Send(new ListCampaignsQuery())).OrderByDescending(item => item.ValidFrom).ToList();
+        campaign = campaigns.FirstOrDefault(item => item.Id == campaign.Id) ?? campaigns.FirstOrDefault() ?? new Campaign();
+        catalogByCode = (await Mediator.Send(new ListCatalogItemsQuery())).ToDictionary(item => item.Code, StringComparer.OrdinalIgnoreCase);
+        imageByCode = (await Mediator.Send(new ListProductImagesQuery())).ToDictionary(item => item.ProductCode, item => item.ImageDataUrl, StringComparer.OrdinalIgnoreCase);
+        pages = (await Mediator.Send(new PaginateCampaignQuery(campaign, campaign.Template == CampaignTemplates.CompactDense ? 12 : 8))).ToList();
     }
 
-    private void OpenCampaignEditor()
+    private async Task CreateCampaignAsync() => await ShowCampaignDialogAsync(new Campaign(), true);
+    private async Task EditCampaignAsync() => await ShowCampaignDialogAsync(campaign, false);
+
+    private async Task ShowCampaignDialogAsync(Campaign target, bool isNew)
     {
-        message = string.Empty;
-        isNew = false;
-        campaignDraft = CloneCampaign(campaign);
-        draftValidFrom = campaignDraft.ValidFrom.ToString("yyyy-MM-dd");
-        draftValidTo = campaignDraft.ValidTo.ToString("yyyy-MM-dd");
-        campaignDialogHidden = false;
-    }
-
-    private void CloseCampaignDialog() => campaignDialogHidden = true;
-
-    private async Task SaveCampaignAsync()
-    {
-        if (!DateOnly.TryParse(draftValidFrom, out var from) ||
-            !DateOnly.TryParse(draftValidTo, out var to) || to < from)
+        var result = await DialogService.ShowDialogAsync<CampaignDialog>(new DialogOptions
         {
-            message = "Enter a valid date range in YYYY-MM-DD format.";
-            return;
-        }
-
-        campaignDraft.ValidFrom = from;
-        campaignDraft.ValidTo = to;
-        campaignDraft.Offers = campaignDraft.Offers.OrderBy(offer => offer.Order).ToList();
-        try
+            Modal = true, Width = "760px", Data = new CampaignDialogData(target, isNew)
+        });
+        if (result.GetValue<Campaign>() is { } saved)
         {
-            campaign = await Mediator.Send(new SaveCampaignCommand(campaignDraft));
-            UpsertCampaign(campaign);
-            isNew = false;
-            campaignDialogHidden = true;
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not save campaign {CampaignId}.", campaignDraft.Id);
-            message = $"Could not save the campaign. {exception.Message}";
-            return;
-        }
-
-        try
-        {
-            await LoadCampaignsAsync();
-            await RefreshPagesAsync();
+            campaign = saved;
+            await RefreshAllAsync();
             message = "Campaign saved in this browser.";
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Campaign {CampaignId} was saved, but its view could not be refreshed.", campaign.Id);
-            message = $"Campaign saved, but the page could not be refreshed. {exception.Message}";
         }
     }
 
@@ -345,462 +109,111 @@
     {
         try
         {
-            var selectedCampaign = await Mediator.Send(new GetCampaignQuery(id));
-            if (selectedCampaign is null)
-            {
-                message = "That campaign is no longer available. The campaign list has been refreshed.";
-                await LoadCampaignsAsync();
-                campaign = campaigns.FirstOrDefault() ?? new Campaign();
-                await RefreshPagesAsync();
-                return;
-            }
-
-            campaign = selectedCampaign;
+            var selected = await Mediator.Send(new GetCampaignQuery(id));
+            if (selected is null) { message = "That campaign is no longer available."; await RefreshAllAsync(); return; }
+            campaign = selected;
+            await RefreshAllAsync();
             message = string.Empty;
-            await RefreshPagesAsync();
         }
-        catch (Exception exception)
+        catch (Exception exception) { Logger.LogError(exception, "Could not open campaign {CampaignId}.", id); message = $"Could not open the campaign. {exception.Message}"; }
+    }
+
+    private async Task AddOfferAsync() => await ShowOfferDialogAsync(new CampaignOffer { Order = campaign.Offers.Count }, true);
+    private async Task EditOfferAsync(CampaignOffer offer) => await ShowOfferDialogAsync(offer, false);
+
+    private async Task ShowOfferDialogAsync(CampaignOffer offer, bool isNew)
+    {
+        var catalogItems = await Mediator.Send(new ListCatalogItemsQuery());
+        var result = await DialogService.ShowDialogAsync<OfferDialog>(new DialogOptions
         {
-            Logger.LogError(exception, "Could not open campaign {CampaignId}.", id);
-            message = $"Could not open the campaign. {exception.Message}";
+            Modal = true, Width = "820px", Data = new OfferDialogData(campaign.Id, offer, catalogItems, isNew)
+        });
+        if (result.GetValue<Campaign>() is { } saved)
+        {
+            campaign = saved;
+            await RefreshAllAsync();
+            message = "Offer saved in this browser.";
         }
     }
 
-    private void AddOffer()
+    private async Task MoveOfferAsync((CampaignOffer Offer, int Direction) move)
     {
-        message = string.Empty;
-        isNewOffer = true;
-        offerDraft = new CampaignOffer { Order = campaign.Offers.Count };
-        offerDialogHidden = false;
-    }
-
-    private void EditOffer(CampaignOffer? offer)
-    {
-        if (offer is null)
-        {
-            message = "Select an offer before editing.";
-            return;
-        }
-
-        message = string.Empty;
-        isNewOffer = false;
-        offerDraft = CloneOffer(offer);
-        offerDialogHidden = false;
-    }
-
-    private void CloseOfferDialog() => offerDialogHidden = true;
-
-    private async Task MoveOffer(CampaignOffer offer, int direction)
-    {
-        var candidate = CloneCampaign(campaign);
-        var ordered = candidate.Offers.OrderBy(item => item.Order).ToList();
-        var current = ordered.FindIndex(item => item.Id == offer.Id);
-        var target = Math.Clamp(current + direction, 0, ordered.Count - 1);
-        if (current < 0 || current == target)
-        {
-            return;
-        }
-
+        var ordered = campaign.Offers.OrderBy(offer => offer.Order).ToList();
+        var current = ordered.FindIndex(offer => offer.Id == move.Offer.Id);
+        var target = Math.Clamp(current + move.Direction, 0, ordered.Count - 1);
+        if (current < 0 || current == target) return;
         (ordered[current].Order, ordered[target].Order) = (ordered[target].Order, ordered[current].Order);
-        try
-        {
-            if (await PersistCampaignAsync(candidate)) message = "Offer order updated.";
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not reorder offers in campaign {CampaignId}.", campaign.Id);
-            message = $"Could not update the offer order. {exception.Message}";
-        }
+        await SaveCampaignAsync(CloneCampaign(campaign, ordered));
     }
 
-    private async Task SaveOfferAsync()
+    private async Task RequestDeleteCampaignAsync(Campaign target)
     {
-        offerDraft.Code = BrowserAssetLibrary.NormalizeCode(offerDraft.Code);
-        if (string.IsNullOrWhiteSpace(offerDraft.Code) || string.IsNullOrWhiteSpace(offerDraft.Name))
+        var result = await DialogService.ShowDialogAsync<ConfirmationDialog>(new DialogOptions
         {
-            message = "A product code and name are required.";
-            return;
-        }
+            Modal = true, Data = new ConfirmationDialogData($"Delete campaign ‘{target.Title}’ and its offers?", "Delete campaign", async () =>
+            {
+                await Mediator.Send(new DeleteCampaignCommand(target.Id));
+                if (campaign.Id == target.Id) campaign = new Campaign();
+            })
+        });
+        if (result.GetValue<bool>()) { await RefreshAllAsync(); message = "Campaign deleted from this browser."; }
+    }
 
+    private async Task RequestDeleteOfferAsync(CampaignOffer offer)
+    {
+        var catalogItem = catalogByCode.GetValueOrDefault(offer.Code);
+        var productName = catalogItem?.Name ?? offer.Item?.Name ?? offer.Code;
+        var result = await DialogService.ShowDialogAsync<ConfirmationDialog>(new DialogOptions
+        {
+            Modal = true, Data = new ConfirmationDialogData($"Delete ‘{productName}’ from this campaign?", "Delete offer", async () =>
+            {
+                campaign = await Mediator.Send(new DeleteCampaignOfferCommand(campaign.Id, offer.Id));
+            })
+        });
+        if (result.GetValue<bool>()) { await RefreshAllAsync(); message = "Offer deleted from this campaign."; }
+    }
+
+    private async Task OpenImportDialogAsync()
+    {
+        var result = await DialogService.ShowDialogAsync<ImportDialog>(new DialogOptions
+        {
+            Modal = true, Width = "760px", Data = new ImportDialogData(ImportOffersAsync)
+        });
+        if (result.GetValue<bool>()) { await RefreshAllAsync(); message = "Offers imported."; }
+    }
+
+    private async Task ImportOffersAsync(IReadOnlyList<CampaignOffer> offers, bool saveUnknownToCatalog)
+    {
+        var available = (await Mediator.Send(new ListCatalogItemsQuery())).Select(item => item.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var candidate = CloneCampaign(campaign);
-        if (isNewOffer)
+        foreach (var offer in offers)
         {
-            offerDraft.Order = candidate.Offers.Count;
-            candidate.Offers.Add(CloneOffer(offerDraft));
-        }
-        else
-        {
-            var index = candidate.Offers.FindIndex(offer => offer.Id == offerDraft.Id);
-            if (index < 0)
+            offer.Order = candidate.Offers.Count;
+            if (saveUnknownToCatalog && !available.Contains(offer.Code) && offer.Item is { } item)
             {
-                message = "This offer is no longer available in the selected campaign.";
-                await RefreshPagesAsync();
-                return;
+                await Mediator.Send(new SaveCatalogItemCommand(new CatalogItem
+                {
+                    Code = offer.Code, Name = item.Name, Unit = item.Unit, Price = item.Price
+                }));
             }
-
-            candidate.Offers[index] = CloneOffer(offerDraft);
+            candidate.Offers.Add(offer);
+            available.Add(offer.Code);
         }
-
-        try
-        {
-            var refreshed = await PersistCampaignAsync(candidate);
-            offerDialogHidden = true;
-            if (refreshed) message = "Offer saved in this browser.";
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not save offer {OfferId} in campaign {CampaignId}.", offerDraft.Id, campaign.Id);
-            message = $"Could not save the offer. {exception.Message}";
-        }
-    }
-
-    private void RequestDeleteCampaign(Campaign? saved)
-    {
-        if (saved is null)
-        {
-            message = "Select a campaign before deleting.";
-            return;
-        }
-
-        message = string.Empty;
-        pendingCampaignDelete = saved;
-        pendingOfferDelete = null;
-        deletePrompt = $"Delete campaign “{saved.Title}” and its offer list?";
-        deleteDialogHidden = false;
-    }
-
-    private void RequestDeleteOffer(CampaignOffer? offer)
-    {
-        if (offer is null)
-        {
-            message = "Select an offer before deleting.";
-            return;
-        }
-
-        message = string.Empty;
-        pendingOfferDelete = offer;
-        pendingCampaignDelete = null;
-        deletePrompt = $"Delete “{offer.Name}” from this campaign?";
-        deleteDialogHidden = false;
-    }
-
-    private async Task ConfirmDeleteAsync()
-    {
-        try
-        {
-            if (pendingCampaignDelete is { } campaignToDelete)
-            {
-                await Mediator.Send(new DeleteCampaignCommand(campaignToDelete.Id));
-                var deletedCampaignWasSelected = campaign.Id == campaignToDelete.Id;
-                campaigns.RemoveAll(saved => saved.Id == campaignToDelete.Id);
-                if (deletedCampaignWasSelected) campaign = new Campaign();
-                pendingCampaignDelete = null;
-                pendingOfferDelete = null;
-                deleteDialogHidden = true;
-                message = "Campaign deleted from this browser.";
-                try
-                {
-                    await LoadCampaignsAsync();
-                }
-                catch (Exception exception)
-                {
-                    Logger.LogError(exception, "Campaign {CampaignId} was deleted, but the campaign list could not be refreshed.", campaignToDelete.Id);
-                    message = $"Campaign deleted, but the campaign list could not be refreshed. {exception.Message}";
-                    return;
-                }
-
-                if (deletedCampaignWasSelected)
-                {
-                    campaign = campaigns.FirstOrDefault() ?? new Campaign();
-                    pages = [];
-                    try
-                    {
-                        await RefreshPagesAsync();
-                    }
-                    catch (Exception exception)
-                    {
-                        Logger.LogError(exception, "Campaign {CampaignId} was deleted, but the preview could not be refreshed.", campaignToDelete.Id);
-                        message = $"Campaign deleted, but the preview could not be refreshed. {exception.Message}";
-                        return;
-                    }
-                }
-                return;
-            }
-            else if (pendingOfferDelete is { } offerToDelete)
-            {
-                var candidate = CloneCampaign(campaign);
-                var removed = candidate.Offers.RemoveAll(offer => offer.Id == offerToDelete.Id);
-                if (removed == 0)
-                {
-                    message = "This offer is no longer available in the selected campaign.";
-                    pendingCampaignDelete = null;
-                    pendingOfferDelete = null;
-                    deleteDialogHidden = true;
-                    return;
-                }
-
-                var refreshed = await PersistCampaignAsync(candidate);
-                if (refreshed) message = "Offer deleted from this campaign.";
-            }
-            
-            pendingCampaignDelete = null;
-            pendingOfferDelete = null;
-            deleteDialogHidden = true;
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not delete the selected campaign or offer.");
-            message = $"Could not complete the deletion. {exception.Message}";
-        }
-    }
-
-    private async Task<bool> PersistCampaignAsync(Campaign candidate)
-    {
-        candidate.Offers = candidate.Offers.OrderBy(offer => offer.Order).ToList();
         campaign = await Mediator.Send(new SaveCampaignCommand(candidate));
-        UpsertCampaign(campaign);
-        try
-        {
-            await LoadCampaignsAsync();
-            await RefreshPagesAsync();
-            return true;
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Campaign {CampaignId} was saved, but its view could not be refreshed.", campaign.Id);
-            message = $"Changes saved, but the campaign view could not be refreshed. {exception.Message}";
-            return false;
-        }
     }
 
-    private async Task LoadCampaignsAsync() =>
-        campaigns = (await Mediator.Send(new ListCampaignsQuery())).ToList();
-
-    private void UpsertCampaign(Campaign savedCampaign)
-    {
-        var index = campaigns.FindIndex(item => item.Id == savedCampaign.Id);
-        if (index < 0)
-        {
-            campaigns.Add(savedCampaign);
-        }
-        else
-        {
-            campaigns[index] = savedCampaign;
-        }
-    }
-
-    private void OpenImportDialog()
-    {
-        message = string.Empty;
-        importDialogHidden = false;
-    }
-
-    private async Task ImportFileAsync(InputFileChangeEventArgs args)
+    private async Task SaveCampaignAsync(Campaign candidate)
     {
         try
         {
-            await using var stream = args.File.OpenReadStream(5 * 1024 * 1024);
-            using var reader = new StreamReader(stream);
-            pastedRows = await reader.ReadToEndAsync();
-            message = string.Empty;
+            campaign = await Mediator.Send(new SaveCampaignCommand(candidate));
+            await RefreshAllAsync();
+            message = "Offer order updated.";
         }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not read the selected offers file.");
-            message = $"Could not read the offers file. {exception.Message}";
-        }
+        catch (Exception exception) { Logger.LogError(exception, "Could not save campaign {CampaignId}.", campaign.Id); message = $"Could not save campaign changes. {exception.Message}"; }
     }
 
-    private async Task ImportPastedAsync()
-    {
-        List<CampaignOffer> parsed;
-        try
-        {
-            parsed = ParseRows(pastedRows);
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not parse the pasted offers.");
-            message = $"Could not parse the offers. {exception.Message}";
-            return;
-        }
-
-        if (parsed.Count == 0)
-        {
-            message = "No valid product rows were found.";
-            return;
-        }
-
-        var candidate = CloneCampaign(campaign);
-        candidate.Offers.AddRange(parsed);
-        for (var index = 0; index < candidate.Offers.Count; index++)
-        {
-            candidate.Offers[index].Order = index;
-        }
-
-        try
-        {
-            await RefreshImagesAsync();
-            var refreshed = await PersistCampaignAsync(candidate);
-            pastedRows = string.Empty;
-            importDialogHidden = true;
-            if (refreshed)
-            {
-                message = $"Imported {parsed.Count} offers. Missing asset images are flagged in the offer editor.";
-            }
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not import offers into campaign {CampaignId}.", campaign.Id);
-            message = $"Could not import the offers. {exception.Message}";
-        }
-    }
-
-    private static List<CampaignOffer> ParseRows(string data)
-    {
-        var lines = data.Split(["\r\n", "\n", "\r"], StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length == 0) return [];
-        var delimiter = lines[0].Contains('\t') ? '\t' : ',';
-        var rows = lines.Select(line => SplitDelimited(line, delimiter)).ToList();
-        var headers = rows[0].Select((value, index) => (Key: NormalizeHeader(value), Index: index))
-            .ToDictionary(item => item.Key, item => item.Index, StringComparer.OrdinalIgnoreCase);
-        var hasHeaders = headers.ContainsKey("code") && headers.ContainsKey("name");
-        var start = hasHeaders ? 1 : 0;
-        int Column(string name, int fallback) => hasHeaders && headers.TryGetValue(name, out var index) ? index : fallback;
-        var offers = new List<CampaignOffer>();
-        for (var rowIndex = start; rowIndex < rows.Count; rowIndex++)
-        {
-            var row = rows[rowIndex];
-            string Value(int index) => index >= 0 && index < row.Count ? row[index].Trim() : string.Empty;
-            var code = Value(Column("code", 0));
-            var name = Value(Column("name", 1));
-            if (string.IsNullOrWhiteSpace(code) && string.IsNullOrWhiteSpace(name)) continue;
-            _ = decimal.TryParse(Value(Column("oldprice", 3)), System.Globalization.NumberStyles.Currency,
-                System.Globalization.CultureInfo.InvariantCulture, out var oldPrice);
-            _ = decimal.TryParse(Value(Column("offerprice", 4)), System.Globalization.NumberStyles.Currency,
-                System.Globalization.CultureInfo.InvariantCulture, out var offerPrice);
-            offers.Add(new CampaignOffer
-            {
-                Code = BrowserAssetLibrary.NormalizeCode(code),
-                Name = name,
-                Unit = Value(Column("unitvolume", 2)),
-                OldPrice = oldPrice,
-                OfferPrice = offerPrice,
-                Section = Value(Column("categorysection", 5)) is { Length: > 0 } section ? section : "Offers",
-                PageTitle = Value(Column("pagetitle", 6)),
-                ShortText = Value(Column("shorttext", 7)),
-                Order = offers.Count
-            });
-        }
-
-        return offers;
-    }
-
-    private static string NormalizeHeader(string value) =>
-        new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray()) switch
-        {
-            "volume" or "unit" => "unitvolume",
-            "category" or "section" => "categorysection",
-            "old" or "baseprice" => "oldprice",
-            "offer" => "offerprice",
-            "title" => "pagetitle",
-            "label" => "shorttext",
-            var header => header
-        };
-
-    private static List<string> SplitDelimited(string line, char delimiter)
-    {
-        var fields = new List<string>();
-        var field = new System.Text.StringBuilder();
-        var quoted = false;
-        for (var index = 0; index < line.Length; index++)
-        {
-            var character = line[index];
-            if (character == '"' && quoted && index + 1 < line.Length && line[index + 1] == '"')
-            {
-                field.Append('"');
-                index++;
-            }
-            else if (character == '"') quoted = !quoted;
-            else if (character == delimiter && !quoted)
-            {
-                fields.Add(field.ToString());
-                field.Clear();
-            }
-            else field.Append(character);
-        }
-
-        fields.Add(field.ToString());
-        return fields;
-    }
-
-    private async Task UploadOfferImageAsync(string code, InputFileChangeEventArgs args)
-    {
-        if (string.IsNullOrWhiteSpace(code))
-        {
-            message = "Save a product code before adding its image.";
-            return;
-        }
-
-        var file = args.File;
-        if (!file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-        {
-            message = "Choose a valid image.";
-            return;
-        }
-
-        try
-        {
-            await using var stream = file.OpenReadStream(20 * 1024 * 1024);
-            await using var memory = new MemoryStream();
-            await stream.CopyToAsync(memory);
-            var normalized = BrowserAssetLibrary.NormalizeCode(code);
-            await AssetLibrary.SaveAsync(new ProductAsset(normalized, file.Name, file.ContentType,
-                $"data:{file.ContentType};base64,{Convert.ToBase64String(memory.ToArray())}", DateTimeOffset.UtcNow));
-            await RefreshImagesAsync();
-            message = $"Image for {normalized} saved.";
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not save the image for product code {ProductCode}.", code);
-            message = $"Could not save the product image. {exception.Message}";
-        }
-    }
-
-    private async Task UploadBannerAsync(InputFileChangeEventArgs args)
-    {
-        var file = args.File;
-        if (!file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-        {
-            message = "Choose a valid banner image.";
-            return;
-        }
-        try
-        {
-            await using var stream = file.OpenReadStream(20 * 1024 * 1024);
-            await using var memory = new MemoryStream();
-            await stream.CopyToAsync(memory);
-            campaignDraft.CoverBannerDataUrl = $"data:{file.ContentType};base64,{Convert.ToBase64String(memory.ToArray())}";
-        }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not read the selected campaign banner.");
-            message = $"Could not upload the campaign banner. {exception.Message}";
-        }
-    }
-
-    private async Task RefreshImagesAsync() =>
-        imageByCode = (await AssetLibrary.ListAsync())
-            .ToDictionary(asset => asset.ProductCode, asset => asset.ImageDataUrl, StringComparer.OrdinalIgnoreCase);
-
-    private async Task RefreshPagesAsync() =>
-        pages = (await Mediator.Send(new PaginateCampaignQuery(campaign, campaign.Template == CampaignTemplates.CompactDense ? 12 : 8))).ToList();
-
-    private async Task Print()
-    {
-        await BrowserInterop.InvokeVoidAsync(JS, "flyerFiles.print");
-    }
-
+    private async Task PrintAsync() => await BrowserInterop.InvokeVoidAsync(JS, "flyerFiles.print");
     private Task ExportPngAsync() => ExportAsync("png");
     private Task ExportJpegAsync() => ExportAsync("jpeg");
 
@@ -808,63 +221,22 @@
     {
         try
         {
-            var skippedImages = await BrowserInterop.InvokeAsync<int>(JS, "flyerFiles.exportPages", "campaign-preview", format);
-            message = skippedImages == 0
-                ? $"Campaign pages exported as {format.ToUpperInvariant()}."
-                : $"Campaign pages exported as {format.ToUpperInvariant()}; {skippedImages} unavailable or non-CORS-safe image/resource(s) were omitted.";
+            var skipped = await BrowserInterop.InvokeAsync<int>(JS, "flyerFiles.exportPages", "campaign-preview", format);
+            message = skipped == 0 ? $"Campaign pages exported as {format.ToUpperInvariant()}." : $"Exported as {format.ToUpperInvariant()}; {skipped} unavailable resource(s) were omitted.";
         }
-        catch (Exception exception)
-        {
-            Logger.LogError(exception, "Could not export campaign pages as {Format}.", format);
-            message = $"Could not export the campaign pages. {exception.Message}";
-        }
+        catch (Exception exception) { Logger.LogError(exception, "Could not export campaign pages as {Format}.", format); message = $"Could not export the campaign pages. {exception.Message}"; }
     }
 
-    private static Campaign CloneCampaign(Campaign source) => new()
+    private static Campaign CloneCampaign(Campaign source, List<CampaignOffer>? offers = null) => new()
     {
-        Id = source.Id,
-        Title = source.Title,
-        Subtitle = source.Subtitle,
-        ValidFrom = source.ValidFrom,
-        ValidTo = source.ValidTo,
-        StoreFooter = source.StoreFooter,
-        Template = source.Template,
-        MultiPage = source.MultiPage,
-        ShowCover = source.ShowCover,
-        CoverHeadline = source.CoverHeadline,
-        CoverBannerDataUrl = source.CoverBannerDataUrl,
-        Offers = source.Offers.Select(CloneOffer).ToList()
+        Id = source.Id, Title = source.Title, Subtitle = source.Subtitle, ValidFrom = source.ValidFrom,
+        ValidTo = source.ValidTo, StoreFooter = source.StoreFooter, Template = source.Template,
+        MultiPage = source.MultiPage, ShowCover = source.ShowCover, CoverHeadline = source.CoverHeadline,
+        CoverBannerDataUrl = source.CoverBannerDataUrl, Offers = offers ?? source.Offers.Select(offer => new CampaignOffer
+        {
+            Id = offer.Id, Code = offer.Code, Item = offer.Item, PageTitle = offer.PageTitle,
+            ShortText = offer.ShortText, OfferPrice = offer.OfferPrice, Section = offer.Section,
+            Order = offer.Order, IsFeatured = offer.IsFeatured
+        }).ToList()
     };
-
-    private static CampaignOffer CloneOffer(CampaignOffer source) => new()
-    {
-        Id = source.Id,
-        Code = source.Code,
-        Name = source.Name,
-        Unit = source.Unit,
-        PageTitle = source.PageTitle,
-        ShortText = source.ShortText,
-        OldPrice = source.OldPrice,
-        OfferPrice = source.OfferPrice,
-        Section = source.Section,
-        Order = source.Order,
-        IsFeatured = source.IsFeatured
-    };
-
-    private RenderFragment OfferCard(CampaignOffer offer) => @<article class="offer-card @(offer.IsFeatured ? "featured" : string.Empty)">
-        <div class="offer-copy">
-            <h3>@offer.Name</h3>
-            <span>@offer.Unit</span>
-            <div class="price-row">
-                @if (offer.OldPrice > 0) { <s>@offer.OldPrice.ToString("C")</s> }
-                <strong>@offer.OfferPrice.ToString("C")</strong>
-            </div>
-            <div class="offer-promo-row">
-                @if (!string.IsNullOrWhiteSpace(offer.ShortText)) { <span class="offer-stamp">@offer.ShortText</span> }
-                @if (offer.DiscountPercentage > 0) { <strong class="discount-badge">−@offer.DiscountPercentage%</strong> }
-            </div>
-        </div>
-        @if (ImageFor(offer.Code) is { } image) { <img src="@image" alt="@offer.Name" /> }
-        else { <div class="image-placeholder">Image<br />@offer.Code</div> }
-    </article>;
 }
